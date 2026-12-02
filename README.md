@@ -1,0 +1,45 @@
+# Agent Toolkit
+
+제가 [OMP(Oh My Pi)](https://github.com/can1357/oh-my-pi)에서 쓰는 스킬을 모아 둔 개인용 저장소입니다. 제 작업 방식과 OMP 환경을 기준으로 작성했습니다. 다른 도구와의 호환성은 보장하지 않으니, 필요한 부분만 가져가서 본인 환경에 맞게 다듬어 쓰세요.
+
+- [commit-message](skills/commit-message/SKILL.md): 제가 쓰는 한국어 커밋 메시지 형식입니다.
+- [herdr](skills/herdr/SKILL.md): Herdr 페인에서 OMP 작업자를 실행하고 관리하는 절차입니다.
+
+## pstack 명령 (OMP)
+
+[Lauren Tan의 pstack](https://github.com/cursor/plugins/tree/main/pstack)을 참고한 한국어 이식판입니다. 원본 전체나 공식 OMP 플러그인은 아닙니다. 기본 대화에는 적용하지 않고, 명령 뒤에 작업을 적을 때만 사용합니다.
+
+| 명령 | 용도 |
+|---|---|
+| `/poteto-mode` | 메인이 요청에 맞는 조사·수정·검증 절차를 선택 |
+| `/why` | 커밋·PR에서 결정 이유를 찾아 추론과 구분 |
+| `/blast-radius` | 변경이 닿는 소비자와 안전을 좌우하는 가정 검증 |
+| `/arena` | 같은 문제에 대한 독립 답안을 공통 기준으로 비교 |
+| `/swarm` | 서로 다른 범위를 나눠 조사하고 결과 통합 |
+| `/interrogate` | 변경점의 반례를 찾고 확인된 결함과 미검증 우려 구분 |
+
+예: `/why 이 기본값은 언제, 왜 바뀌었나?` 또는 `/arena 캐시 무효화 설계 두 가지를 비교해줘`.
+
+다른 Mac에서는 저장소 루트에서 다음을 실행한 뒤 OMP를 새로 시작하세요. 기존 이름이 하나라도 있으면 아무 항목도 연결하지 않습니다.
+
+```sh
+(
+  set -eu
+  root=$(pwd -P)
+  home=${PI_CODING_AGENT_DIR:-"$HOME/.omp/agent"}
+  for name in poteto-mode why blast-radius arena swarm interrogate; do
+    for path in "$home/skills/pstack-$name" "$home/commands/$name.md"; do
+      if [ -e "$path" ] || [ -L "$path" ]; then echo "이미 존재: $path" >&2; exit 1; fi
+    done
+    test -f "$root/skills/pstack-$name/SKILL.md"
+    test -f "$root/omp/commands/$name.md"
+  done
+  mkdir -p "$home/skills" "$home/commands"
+  for name in poteto-mode why blast-radius arena swarm interrogate; do
+    ln -s "$root/skills/pstack-$name" "$home/skills/pstack-$name"
+    ln -s "$root/omp/commands/$name.md" "$home/commands/$name.md"
+  done
+)
+```
+
+연결된 경로는 같은 작업 사본을 가리킵니다. 다른 기기에 변경 사항을 보내거나 받을 때는 Git 커밋·푸시 또는 풀을 별도로 실행합니다. [pstack 원본 라이선스](licenses/pstack-MIT.txt).
