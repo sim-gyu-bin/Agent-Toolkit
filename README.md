@@ -5,6 +5,12 @@
 - [commit-message](skills/commit-message/SKILL.md): 제가 쓰는 한국어 커밋 메시지 형식입니다.
 - [herdr](skills/herdr/SKILL.md): Herdr 페인에서 OMP 작업자를 실행하고 관리하는 절차입니다.
 
+## 프로젝트 Wiki (OMP)
+
+[llm-wiki](skills/llm-wiki/SKILL.md)는 프로젝트 문서를 조회(Query)·기록(Ingest)·대조(Lint)하는 스킬입니다. 전역 등록 대신 필요한 프로젝트에만 설치하세요. 대상 프로젝트 루트에 `.omp/skills/llm-wiki/`가 없다면 이 저장소의 `skills/llm-wiki/` 폴더를 그 위치에 복사합니다. 이미 같은 이름의 스킬이 있으면 덮어쓰지 말고 기존 규칙을 유지하세요.
+
+대상 프로젝트에서 OMP를 열어 `/skill:llm-wiki Query 이 기능의 검증 근거를 찾아줘`처럼 호출합니다. Wiki가 없어도 조회할 수 있으며, 조회만으로 문서를 생성하지 않습니다.
+
 ## pstack 명령 (OMP)
 
 [Lauren Tan의 pstack](https://github.com/cursor/plugins/tree/main/pstack)을 참고한 한국어 이식판입니다. 원본 전체나 공식 OMP 플러그인은 아닙니다. 기본 대화에는 적용하지 않고, 명령 뒤에 작업을 적을 때만 사용합니다.
