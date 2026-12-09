@@ -5,6 +5,19 @@
 - [commit-message](skills/commit-message/SKILL.md): 제가 쓰는 한국어 커밋 메시지 형식입니다.
 - [herdr](skills/herdr/SKILL.md): Herdr 페인에서 OMP 작업자를 실행하고 관리하는 절차입니다.
 
+## Antigravity 위임 (Herdr Desktop)
+
+`/agy 로그인 흐름 조사해줘`는 현재 프로젝트 옆 페인에서 **Gemini 4 Neon High**로 작업을 위임합니다. `/agy opus high 이 변경 리뷰해줘`처럼 모델·강도를 함께 지정할 수 있습니다. 별칭은 `neon`, `carbon`, `hydrogen`, `opus`, `sonnet`이며 실제 계정의 `agy models` 목록에 없는 조합은 실행하지 않습니다. OMP가 결과를 검증하며 로그인·신뢰 승인은 사용자가 직접 합니다.
+
+Herdr Desktop(`herdr-app`, `hc`), 로그인된 `agy`, Python 3가 필요합니다. 저장소 루트에서 아래 두 링크를 만든 뒤 OMP를 새로 열어 사용하세요. 기존 파일은 덮어쓰지 않습니다.
+
+```sh
+home=${PI_CODING_AGENT_DIR:-"$HOME/.omp/agent"}
+mkdir -p "$home/skills" "$home/commands"
+test ! -e "$home/skills/agy" && ln -s "$(pwd -P)/skills/agy" "$home/skills/agy"
+test ! -e "$home/commands/agy.md" && ln -s "$(pwd -P)/omp/commands/agy.md" "$home/commands/agy.md"
+```
+
 ## 프로젝트 Wiki (OMP)
 
 [llm-wiki](skills/llm-wiki/SKILL.md)는 프로젝트 문서를 조회(Query)·기록(Ingest)·대조(Lint)하는 스킬입니다. 전역 등록 대신 필요한 프로젝트에만 설치하세요. 대상 프로젝트 루트에 `.omp/skills/llm-wiki/`가 없다면 이 저장소의 `skills/llm-wiki/` 폴더를 그 위치에 복사합니다. 이미 같은 이름의 스킬이 있으면 덮어쓰지 말고 기존 규칙을 유지하세요.
