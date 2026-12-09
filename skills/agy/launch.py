@@ -1,4 +1,4 @@
-"""Herdr Desktop의 호출 페인 옆에 지정한 모델의 Antigravity를 연다."""
+"""Herdr Desktop의 호출 페인 아래에 지정한 모델의 Antigravity를 연다."""
 import argparse
 import json
 import os
@@ -46,7 +46,7 @@ def main():
         return
     argv = ["/bin/sh", "-c", 'cd "$1" && exec "$2" --model "$3"', "agy-worker",
             os.getcwd(), agy, model]
-    request = {"pane": sources[0]["pane"], "direction": "right", "argv": argv}
+    request = {"pane": sources[0]["pane"], "direction": "down", "argv": argv}
     result = json.loads(capture("herdr-app", "do", "pane.split", json.dumps(request)))
     pane, terminal = result.get("pane"), result.get("terminal")
     if not pane or not terminal or pane == sources[0]["pane"] or terminal == parent:

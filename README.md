@@ -7,7 +7,7 @@
 
 ## Antigravity 위임 (Herdr Desktop)
 
-`/agy 로그인 흐름 조사해줘`는 현재 프로젝트 옆 페인에서 **Gemini 4 Carbon High**로 작업을 위임합니다. `/agy opus high 이 변경 리뷰해줘`처럼 모델·강도를 함께 지정할 수 있습니다. 별칭은 `neon`, `carbon`, `hydrogen`, `opus`, `sonnet`이며 실제 계정의 `agy models` 목록에 없는 조합은 실행하지 않습니다. OMP가 결과를 검증하며 로그인·신뢰 승인은 사용자가 직접 합니다.
+`/agy 로그인 흐름 조사해줘`는 현재 OMP 페인 아래에 새 페인을 열고 **Gemini 4 Carbon High**로 작업을 위임합니다. `/agy opus high 이 변경 리뷰해줘`처럼 모델·강도를 함께 지정할 수 있습니다. 별칭은 `neon`, `carbon`, `hydrogen`, `opus`, `sonnet`이며 실제 계정의 `agy models` 목록에 없는 조합은 실행하지 않습니다. OMP가 결과를 검증하며 로그인·신뢰 승인은 사용자가 직접 합니다.
 
 Herdr Desktop(`herdr-app`, `hc`), 로그인된 `agy`, Python 3가 필요합니다. 저장소 루트에서 아래 두 링크를 만든 뒤 OMP를 새로 열어 사용하세요. 기존 파일은 덮어쓰지 않습니다.
 
