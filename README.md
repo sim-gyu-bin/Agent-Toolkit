@@ -49,6 +49,12 @@ test ! -e "$home/skills/codex" && ln -s "$(pwd -P)/skills/codex" "$home/skills/c
 test ! -e "$home/commands/codex.md" && ln -s "$(pwd -P)/omp/commands/codex.md" "$home/commands/codex.md"
 ```
 
+## 삼자대질 `/samja` (Herdr Desktop)
+
+`/samja 최근 로그인 지연의 원인을 조사해줘`처럼 질문 하나를 전달합니다. OMP는 상단에 두고 하단은 **1:1:1**로 나눕니다. 왼쪽부터 Antigravity(Neon High), Claude Code(Opus High), Codex(Astra High)입니다. 터미널 너비를 정수 열로 환산할 때 최대 1열 차이가 날 수 있습니다. 세 CLI는 코드를 수정하지 않고 같은 질문을 독립 조사합니다. OMP는 다수결 대신 소스 근거와 반례를 확인해 다음 작업을 결정합니다.
+
+세 CLI를 모두 준비하고 다른 작업자가 없는 상태에서 사용하세요. 작업자 수 정책이 2명이라면 `/samja` 전용 예외를 먼저 승인해야 합니다. 기존 페인을 닫거나 승인 화면을 대신 처리하지 않습니다. 저장소 루트에서 `skills/samja`와 `omp/commands/samja.md`를 다른 명령과 같은 이름·위치로 전역 연결한 뒤 OMP를 새로 여세요.
+
 ## 프로젝트 Wiki (OMP)
 
 [llm-wiki](skills/llm-wiki/SKILL.md)는 프로젝트 문서를 조회(Query)·기록(Ingest)·대조(Lint)하는 스킬입니다. 전역 등록 대신 필요한 프로젝트에만 설치하세요. 대상 프로젝트 루트에 `.omp/skills/llm-wiki/`가 없다면 이 저장소의 `skills/llm-wiki/` 폴더를 그 위치에 복사합니다. 이미 같은 이름의 스킬이 있으면 덮어쓰지 말고 기존 규칙을 유지하세요.
