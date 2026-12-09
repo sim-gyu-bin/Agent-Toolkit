@@ -18,6 +18,24 @@ test ! -e "$home/skills/agy" && ln -s "$(pwd -P)/skills/agy" "$home/skills/agy"
 test ! -e "$home/commands/agy.md" && ln -s "$(pwd -P)/omp/commands/agy.md" "$home/commands/agy.md"
 ```
 
+## Claude Code 위임 (Herdr Desktop)
+
+`/claude`는 Antigravity를 거치지 않고 **Claude Code**를 현재 OMP 페인 아래에서 실행합니다. 기본은 **Opus High**입니다.
+
+- `/claude 이 변경의 회귀 위험을 리뷰해줘` — Opus High로 검토합니다.
+- `/claude sonnet medium 로그인 흐름을 읽고 설명해줘` — 이 작업만 Sonnet Medium을 사용합니다.
+
+형식은 `/claude [모델 강도] 작업`입니다. 모델(`opus`, `sonnet`)과 강도(`low`, `medium`, `high`)는 둘 다 생략하거나 함께 지정하세요. 로그인·폴더 신뢰·도구 승인은 직접 진행합니다. OMP는 결과를 검증한 뒤 작업자 페인만 닫습니다. 실패하거나 승인을 기다리는 페인은 보존합니다.
+
+Herdr Desktop, Python 3, `--model`과 `--effort`를 지원하는 Claude Code가 필요합니다. CLI를 찾지 못하거나 NVM에 여러 버전이 있으면 `CLAUDE_CLI_PATH`에 사용할 실행 파일의 절대 경로를 지정하세요. 다른 기기에서는 저장소 루트에서 아래처럼 등록한 뒤 OMP를 새로 여세요.
+
+```sh
+home=${PI_CODING_AGENT_DIR:-"$HOME/.omp/agent"}
+mkdir -p "$home/skills" "$home/commands"
+test ! -e "$home/skills/claude" && ln -s "$(pwd -P)/skills/claude" "$home/skills/claude"
+test ! -e "$home/commands/claude.md" && ln -s "$(pwd -P)/omp/commands/claude.md" "$home/commands/claude.md"
+```
+
 ## 프로젝트 Wiki (OMP)
 
 [llm-wiki](skills/llm-wiki/SKILL.md)는 프로젝트 문서를 조회(Query)·기록(Ingest)·대조(Lint)하는 스킬입니다. 전역 등록 대신 필요한 프로젝트에만 설치하세요. 대상 프로젝트 루트에 `.omp/skills/llm-wiki/`가 없다면 이 저장소의 `skills/llm-wiki/` 폴더를 그 위치에 복사합니다. 이미 같은 이름의 스킬이 있으면 덮어쓰지 말고 기존 규칙을 유지하세요.
