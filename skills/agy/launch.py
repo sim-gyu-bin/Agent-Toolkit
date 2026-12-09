@@ -24,7 +24,7 @@ def panes():
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("alias", nargs="?", default="carbon", choices=ALIASES)
+    p.add_argument("alias", nargs="?", default="neon", choices=ALIASES)
     p.add_argument("effort", nargs="?", default="high",
                    choices=("low", "medium", "high", "xhigh", "max"))
     p.add_argument("--check", action="store_true", help="모델·호출 페인만 확인")
