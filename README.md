@@ -36,6 +36,19 @@ test ! -e "$home/skills/claude" && ln -s "$(pwd -P)/skills/claude" "$home/skills
 test ! -e "$home/commands/claude.md" && ln -s "$(pwd -P)/omp/commands/claude.md" "$home/commands/claude.md"
 ```
 
+## Codex CLI 위임 (Herdr Desktop)
+
+`/codex 이 변경을 읽고 리뷰해줘`는 현재 OMP 페인 아래에 Codex CLI를 열고 **해당 프로젝트에서 유효한 Codex 모델·추론 설정**을 그대로 사용합니다. `/codex gpt-6.2-astra high 로그인 흐름을 설명해줘`처럼 이번 작업만 다르게 지정할 수 있습니다. 다른 모델 ID는 `/codex --model 모델ID 강도 작업` 형식으로 지정하세요. OMP가 결과를 검증한 후 자신이 만든 페인만 닫습니다. 로그인·신뢰·승인은 사용자가 진행합니다.
+
+Herdr Desktop, Python 3, `PATH`에서 실행 가능한 `codex`가 필요합니다. 다른 기기에서는 저장소 루트에서 아래처럼 등록하고 OMP를 새로 여세요.
+
+```sh
+home=${PI_CODING_AGENT_DIR:-"$HOME/.omp/agent"}
+mkdir -p "$home/skills" "$home/commands"
+test ! -e "$home/skills/codex" && ln -s "$(pwd -P)/skills/codex" "$home/skills/codex"
+test ! -e "$home/commands/codex.md" && ln -s "$(pwd -P)/omp/commands/codex.md" "$home/commands/codex.md"
+```
+
 ## 프로젝트 Wiki (OMP)
 
 [llm-wiki](skills/llm-wiki/SKILL.md)는 프로젝트 문서를 조회(Query)·기록(Ingest)·대조(Lint)하는 스킬입니다. 전역 등록 대신 필요한 프로젝트에만 설치하세요. 대상 프로젝트 루트에 `.omp/skills/llm-wiki/`가 없다면 이 저장소의 `skills/llm-wiki/` 폴더를 그 위치에 복사합니다. 이미 같은 이름의 스킬이 있으면 덮어쓰지 말고 기존 규칙을 유지하세요.
