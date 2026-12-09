@@ -18,14 +18,13 @@ def main():
     parser.add_argument('selection', nargs='*', metavar='모델·강도')
     parser.add_argument('--check', action='store_true', help='실행 인자를 확인하고 분할하지 않음')
     args = parser.parse_args()
-    options = []
-    if args.selection:
-        if len(args.selection) != 2:
-            parser.error('모델과 강도를 함께 지정하세요.')
-        model, effort = args.selection
-        if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*', model) or effort not in ('low', 'medium', 'high', 'xhigh'):
-            parser.error('모델 ID와 low, medium, high, xhigh 중 하나를 지정하세요.')
-        options = ['--model', model, '-c', f'model_reasoning_effort="{effort}"']
+    selection = args.selection or ('gpt-6.2-astra', 'high')
+    if len(selection) != 2:
+        parser.error('모델과 강도를 함께 지정하세요.')
+    model, effort = selection
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*', model) or effort not in ('low', 'medium', 'high', 'xhigh'):
+        parser.error('모델 ID와 low, medium, high, xhigh 중 하나를 지정하세요.')
+    options = ['--model', model, '-c', f'model_reasoning_effort="{effort}"']
     parent = os.environ.get('HC_TERMINAL_ID')
     if not parent or not Path(os.environ.get('HC_TERMINAL_SOCKET', '')).is_socket():
         sys.exit('Herdr Desktop 내부에서만 실행할 수 있습니다.')
