@@ -9,6 +9,8 @@
 
 [`omp-orch`](antigravity/skills/omp-orch/SKILL.md)는 `/agy`와 반대로 Antigravity에서 OMP에 위임합니다. `/omp-orch on`을 입력하면 다음 작업부터 **같은 프로젝트에서 입력 대기 중인 `omp-max` 페인**을 재사용합니다. 없을 때만 하단 페인에 `omp-max -c`를 실행합니다. 다른 프로젝트의 페인은 건드리지 않고, 같은 프로젝트의 후보가 여럿이거나 작업 중이면 중복 실행하지 않습니다.
 
+Antigravity는 작업을 보낼 때 `hc send --wait`로 해당 OMP 턴을 기다립니다. 대기 시간이 지나도 작업을 다시 보내지 않고 대기만 이어가며, 완료되면 페인에서 답을 읽어 보고합니다.
+
 Antigravity는 결과를 검증하고 **작업이 끝나도 페인을 열어 둡니다.** `/omp-orch status`는 상태를 확인합니다. `/omp-orch off`는 위임을 즉시 끄고, 같은 프로젝트에 정리 가능한 유휴 `omp-max` 페인이 하나 있으면 닫을지 묻습니다. 명시적으로 동의해야 닫습니다. 거절하거나 응답하지 않으면 페인은 유지됩니다. 새 대화의 기본값은 off입니다. 페인을 닫은 뒤에도 같은 폴더에서 `omp-max -c`로 최근 OMP 대화를 재개할 수 있습니다.
 
 Herdr Desktop, `hc`, `herdr-app`, `jq`, 대화형 zsh에서 동작하는 `omp-max`가 필요합니다. 저장소 루트에서 Antigravity CLI 전용 전역 스킬로 연결한 뒤 새 CLI에서 `/skills`로 확인하세요.

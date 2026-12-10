@@ -36,5 +36,10 @@ description: Antigravity CLI에서 /omp-orch on, off, status로 현재 대화의
    args=$(jq -n --arg p "$parent" --arg cwd "$(pwd -P)" '{pane:$p,direction:"down",argv:["/bin/zsh","-ic","cd -- \"$1\" && omp-max -c","omp-orch-worker",$cwd]}') && herdr-app do pane.split "$args"
    ```
 
-4. 전달 직전 `herdr-app ls`와 `hc get "$terminal"`로 같은 pane·terminal 쌍, OMP 프로필·프로젝트·입력 가능 상태를 다시 확인한다. 새 페인은 시작이 끝날 때까지 기다린다. Antigravity에서만 나눈 결정·목표·수정 범위·완료 기준·재위임 금지를 요약해 `hc send "$terminal" "$task"`로 전달한다. 로그인·신뢰·권한 승인은 사용자가 직접 한다.
-5. `hc wait "$terminal"` 뒤 `hc read "$terminal"`로 완료와 승인 대기를 구분한다. 타임아웃은 완료가 아니다. Antigravity가 실제 변경과 검사 결과(조사는 근거)를 확인하고 보고한다. **작업 성공·실패만으로는 페인을 닫지 않는다.** 다음 위임에서 다시 식별하고, 사용자가 닫은 페인을 마지막 ID만으로 재사용하지 않는다.
+4. 전달 직전 `herdr-app ls`와 `hc get "$terminal"`로 같은 pane·terminal 쌍, OMP 프로필·프로젝트·입력 가능 상태를 다시 확인한다. 새 페인은 시작이 끝날 때까지 기다린다. Antigravity에서만 나눈 결정·목표·수정 범위·완료 기준·재위임 금지를 `$task`에 요약한다. 새 페인과 재사용 페인 모두 **`hc send --wait "$terminal" "$task"`를 한 번만 실행해 방금 보낸 턴을 기다린다.** 전송했다는 말로 응답을 끝내거나 별도 알림을 기다리지 않는다.
+5. 대기 결과에 따라 위임을 마무리한다.
+   - 완료: `hc read "$terminal"`로 이번 요청의 최종 답을 읽는다. Antigravity가 실제 변경과 검사 결과(조사는 근거)를 확인한 후 사용자에게 보고한다.
+   - 타임아웃: 완료도 전송 실패도 아니다. **재전송하지 말고** 다음 도구 호출에서 `hc wait "$terminal"`로 같은 작업을 계속 기다린다. 대기 중 메시지가 오면 먼저 처리하고, 작업이 남았으면 대기를 이어간다.
+   - `not_started`·승인 대기·오류·예상 밖 종료: `hc get "$terminal"`과 `hc read "$terminal"`로 실제 상태를 확인한다. 실행 중이면 대기하고, 사용자 조치가 필요하면 이유를 알린다. 자동 재전송하거나 승인을 대신하지 않는다.
+
+작업 성공·실패만으로는 페인을 닫지 않는다. 다음 위임에서 다시 식별하고, 사용자가 닫은 페인을 마지막 ID만으로 재사용하지 않는다.
