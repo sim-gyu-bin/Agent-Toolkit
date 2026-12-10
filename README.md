@@ -5,6 +5,18 @@
 - [commit-message](skills/commit-message/SKILL.md): 제가 쓰는 한국어 커밋 메시지 형식입니다.
 - [herdr](skills/herdr/SKILL.md): Herdr 페인에서 OMP 작업자를 실행하고 관리하는 절차입니다.
 
+## Antigravity에서 OMP에 위임 (`/omp-orch`)
+
+[`omp-orch`](antigravity/skills/omp-orch/SKILL.md)는 `/agy`와 방향이 반대입니다. Antigravity CLI에서 `/omp-orch on`을 입력하면 현재 대화의 다음 작업부터 Herdr Desktop 하단 페인의 `omp-max`에 위임합니다. Antigravity가 결과를 확인하고 성공한 작업의 페인만 닫습니다. `/omp-orch status`는 상태 확인, `/omp-orch off`는 이후 위임 중지입니다. 새 대화는 꺼진 상태로 시작합니다. 전역 프로그램 설정이 아닌 대화 지침입니다.
+
+Herdr Desktop, `hc`, `herdr-app`, `jq`, 대화형 zsh에서 동작하는 `omp-max`가 필요합니다. 저장소 루트에서 Antigravity CLI 전용 전역 스킬로 연결한 뒤 새 CLI에서 `/skills`로 확인하세요.
+
+```sh
+dir="$HOME/.gemini/antigravity-cli/skills"
+mkdir -p "$dir"
+test ! -e "$dir/omp-orch" && test ! -L "$dir/omp-orch" && ln -s "$(pwd -P)/antigravity/skills/omp-orch" "$dir/omp-orch"
+```
+
 ## Antigravity 위임 (Herdr Desktop)
 
 `/agy 로그인 흐름 조사해줘`는 현재 OMP 페인 아래에 새 페인을 열고 **Gemini 4 Neon High**로 작업을 위임합니다. `/agy opus high 이 변경 리뷰해줘`처럼 모델·강도를 함께 지정할 수 있습니다. 별칭은 `neon`, `carbon`, `hydrogen`, `opus`, `sonnet`이며 실제 계정의 `agy models` 목록에 없는 조합은 실행하지 않습니다. OMP가 결과를 검증하며 로그인·신뢰 승인은 사용자가 직접 합니다.
