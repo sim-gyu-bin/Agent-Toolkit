@@ -8,11 +8,6 @@ import subprocess
 import sys
 
 
-ALIASES = {"neon": "gemini-4-neon", "carbon": "gemini-4-carbon",
-           "hydrogen": "gemini-4-hydrogen", "opus": "claude-opus-5-5",
-           "sonnet": "claude-sonnet-5-5"}
-
-
 def capture(*args):
     return subprocess.check_output(args, text=True, timeout=30)
 
@@ -23,8 +18,9 @@ def panes():
 
 
 def main():
+    aliases = json.loads((Path(__file__).resolve().parents[2] / "models.json").read_text())["agy"]
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("alias", nargs="?", default="neon", choices=ALIASES)
+    p.add_argument("alias", nargs="?", default="neon", choices=aliases)
     p.add_argument("effort", nargs="?", default="high",
                    choices=("low", "medium", "high", "xhigh", "max"))
     p.add_argument("--check", action="store_true", help="모델·호출 페인만 확인")
@@ -36,10 +32,10 @@ def main():
     if len(sources) != 1:
         sys.exit("호출 터미널과 일치하는 고유 페인이 없습니다.")
     agy = shutil.which("agy") or str(Path.home() / ".local/bin/agy")
-    model = f"{ALIASES[args.alias]}-{args.effort}"
+    model = f"{aliases[args.alias]}-{args.effort}"
     available = [line.partition("\t")[0] for line in capture(agy, "models").splitlines()]
     if model not in available:
-        choices = [m for m in available if m.startswith(ALIASES[args.alias] + "-")]
+        choices = [m for m in available if m.startswith(aliases[args.alias] + "-")]
         sys.exit(f"사용할 수 없는 모델: {model}. 가능한 값: {', '.join(choices) or '없음'}")
     if args.check:
         print(model)

@@ -1,0 +1,18 @@
+{
+  "codex": {
+    "astra": "gpt-6.3-astra",
+    "sol": "gpt-6.2-sol",
+    "luna": "gpt-6-luna"
+  },
+  "claude": {
+    "opus": "opus",
+    "sonnet": "sonnet"
+  },
+  "agy": {
+    "neon": "gemini-4-neon",
+    "carbon": "gemini-4-carbon",
+    "hydrogen": "gemini-4-hydrogen",
+    "opus": "claude-opus-5-5",
+    "sonnet": "claude-sonnet-5-5"
+  }
+}

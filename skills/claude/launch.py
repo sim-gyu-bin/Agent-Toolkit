@@ -42,6 +42,7 @@ def main():
     model, effort = args.selection or ('opus', 'high')
     if model not in ('opus', 'sonnet') or effort not in ('low', 'medium', 'high'):
         parser.error('지원 조합: opus|sonnet + low|medium|high')
+    model = json.loads((Path(__file__).resolve().parents[2] / 'models.json').read_text())['claude'][model]
     parent = os.environ.get('HC_TERMINAL_ID')
     if not parent or not Path(os.environ.get('HC_TERMINAL_SOCKET', '')).is_socket():
         sys.exit('Herdr Desktop 내부에서만 실행할 수 있습니다.')

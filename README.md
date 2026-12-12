@@ -5,6 +5,41 @@
 - [commit-message](skills/commit-message/SKILL.md): 제가 쓰는 한국어 커밋 메시지 형식입니다.
 - [herdr](skills/herdr/SKILL.md): Herdr 페인에서 OMP 작업자를 실행하고 관리하는 절차입니다.
 
+## Herdr Agents 패널에 OMP 서브 트리 표시
+
+[omp-live-agents](herdr/omp-live-agents)는 작업 중이거나 승인을 기다리는 로컬 OMP 서브를 부모 아래에 표시합니다. 자식 이름을 누르면 OMP 내장 서브 화면으로, 부모 이름을 누르면 메인으로 돌아갑니다. 화살표로 접고 펼칠 수 있고, 승인 대기 중에는 자동으로 펼쳐집니다. 종료된 서브는 사라집니다. 상태 조회에 모델을 호출하지 않습니다.
+
+macOS의 Herdr Desktop 0.1.21 기본 `sheet-side`와 OMP 19.4.11 TUI 기준입니다. OMP 내부 화면 API를 사용하므로 버전이 다르면 호환성을 확인하세요. `/usr/bin/python3`, `~/.local/bin/hc`, `patch`가 필요합니다. 기존 모드와 확장이 없는 경우만 저장소 루트에서 다음을 실행하세요.
+
+```sh
+(
+  set -e
+  src="$PWD/herdr/omp-live-agents"
+  mods="${HERDR_APP_HOME:-$HOME/.config/herdr-app}/mods"
+  dest="$mods/omp-live-agents"
+  ext="${PI_CODING_AGENT_DIR:-$HOME/.omp/agent}/extensions/herdr-omp-live-tree.ts"
+  test ! -e "$ext" && test ! -L "$ext" || exit 1
+  patch --dry-run -F 0 -d "$mods/sheet-side" -p1 < "$src/tree.patch"
+  mkdir "$dest"
+  cp -R "$mods/sheet-side/." "$dest/"
+  patch -F 0 -d "$dest" -p1 < "$src/tree.patch"
+  cp "$src/bridge.py" "$src/omp-bridge.ts" "$dest/"
+  herdr-app check "$dest"
+  mkdir -p "$(dirname "$ext")"
+  ln -s "$dest/omp-bridge.ts" "$ext"
+)
+```
+
+활성 레이아웃 JSON을 백업한 뒤 `props.part`가 `agents`인 항목의 `mod`만 `sheet-side`에서 `omp-live-agents`로 바꾸세요. 다른 패널은 그대로 둡니다. Herdr 안의 OMP에서 `/restart` 후 서브를 실행하면 약 2.5초 내에 표시됩니다. 원복하려면 해당 항목을 `sheet-side`로 되돌리고 위에서 만든 확장 링크만 확장 폴더 밖으로 옮긴 다음 OMP를 재시작하세요.
+
+## 위임 모델 설정
+
+저장소 루트의 [models.json](models.json)에서 모델 ID를 관리합니다. 저장소 전체를 유지하고 아래처럼 스킬 폴더를 심볼릭 링크로 연결하세요. 값을 바꾸면 다음 위임부터 적용됩니다. 실행 중인 세션과 OMP 자체 프로필은 변경하지 않습니다.
+
+- `codex.astra`는 `/codex` 기본값과 `/samja`에서 사용합니다. `/omp-orch`는 역할마다 `codex.astra` 또는 `codex.sol`을 선택합니다. `luna`는 참고용이며 자동 선택하지 않습니다.
+- `/claude`와 `/samja`의 Claude Code는 `claude.opus`에 `opus`를 두면 CLI가 버전을 선택합니다. `/claude sonnet`은 `claude.sonnet`을 사용합니다.
+- `/agy`와 `/samja`의 Antigravity는 `agy models`에 나오는 ID에서 강도 접미사를 뺀 값을 `agy`에 지정합니다. Antigravity의 Opus는 Claude Code 별칭과 별개입니다. 추론 강도는 각 스킬에서 정합니다.
+
 ## Antigravity에서 OMP에 위임 (`/omp-orch`)
 
 [`omp-orch`](antigravity/skills/omp-orch/SKILL.md)는 `/agy`와 반대로 Antigravity에서 OMP에 위임합니다. `/omp-orch on` 상태에서 매 작업마다 하단 페인을 새로 열고 같은 프로젝트의 `omp-max -c`로 최근 OMP 대화를 이어갑니다. 같은 프로젝트에 OMP가 이미 실행 중이면 중복 재개하지 않습니다.
@@ -23,7 +58,7 @@ test ! -e "$dir/omp-orch" && test ! -L "$dir/omp-orch" && ln -s "$(pwd -P)/antig
 
 ## Antigravity 위임 (Herdr Desktop)
 
-`/agy 로그인 흐름 조사해줘`는 현재 OMP 페인 아래에 새 페인을 열고 **Gemini 4 Neon High**로 작업을 위임합니다. `/agy opus high 이 변경 리뷰해줘`처럼 모델·강도를 함께 지정할 수 있습니다. 별칭은 `neon`, `carbon`, `hydrogen`, `opus`, `sonnet`이며 실제 계정의 `agy models` 목록에 없는 조합은 실행하지 않습니다. OMP가 결과를 검증하며 로그인·신뢰 승인은 사용자가 직접 합니다.
+`/agy 로그인 흐름 조사해줘`는 현재 OMP 페인 아래에 새 페인을 열고 **Gemini Neon High**로 작업을 위임합니다. `/agy opus high 이 변경 리뷰해줘`처럼 모델·강도를 함께 지정할 수 있습니다. 별칭은 `neon`, `carbon`, `hydrogen`, `opus`, `sonnet`이며 실제 계정의 `agy models` 목록에 없는 조합은 실행하지 않습니다. OMP가 결과를 검증하며 로그인·신뢰 승인은 사용자가 직접 합니다.
 
 Herdr Desktop(`herdr-app`, `hc`), 로그인된 `agy`, Python 3가 필요합니다. 저장소 루트에서 아래 두 링크를 만든 뒤 OMP를 새로 열어 사용하세요. 기존 파일은 덮어쓰지 않습니다.
 
@@ -54,7 +89,7 @@ test ! -e "$home/commands/claude.md" && ln -s "$(pwd -P)/omp/commands/claude.md"
 
 ## Codex CLI 위임 (Herdr Desktop)
 
-`/codex 이 변경을 읽고 리뷰해줘`는 현재 OMP 페인 아래에 Codex CLI를 열고 **GPT-6.3 Astra High**로 작업을 위임합니다. `/codex gpt-6.3-astra medium 로그인 흐름을 설명해줘`처럼 이번 작업만 다르게 지정할 수 있습니다. 다른 모델 ID는 `/codex --model 모델ID 강도 작업` 형식으로 지정하세요. OMP가 결과를 검증한 후 자신이 만든 페인만 닫습니다. 로그인·신뢰·승인은 사용자가 진행합니다.
+`/codex 이 변경을 읽고 리뷰해줘`는 현재 OMP 페인 아래에 Codex CLI를 열고 **Astra High**로 작업을 위임합니다. `/codex gpt-모델ID medium 로그인 흐름을 설명해줘`처럼 이번 작업만 다르게 지정할 수 있습니다. 다른 모델 ID는 `/codex --model 모델ID 강도 작업` 형식으로 지정하세요. OMP가 결과를 검증한 후 자신이 만든 페인만 닫습니다. 로그인·신뢰·승인은 사용자가 진행합니다.
 
 Herdr Desktop, Python 3, `PATH`에서 실행 가능한 `codex`가 필요합니다. 다른 기기에서는 저장소 루트에서 아래처럼 등록하고 OMP를 새로 여세요.
 

@@ -17,15 +17,17 @@ def capture(*argv):
 
 def workers():
     agy = shutil.which('agy') or str(Path.home() / '.local/bin/agy')
-    if 'gemini-4-neon-high' not in {line.partition('\t')[0] for line in capture(agy, 'models').splitlines()}:
+    models = json.loads((Path(__file__).resolve().parents[2] / 'models.json').read_text())
+    neon = models['agy']['neon'] + '-high'
+    if neon not in {line.partition('\t')[0] for line in capture(agy, 'models').splitlines()}:
         sys.exit('Neon High 사용 불가: 페인을 열지 않습니다.')
     claude = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'claude/launch.py'))['executable']()
     codex = shutil.which('codex')
     if not codex:
         sys.exit('PATH에서 codex를 찾을 수 없습니다.')
-    return [('agy', [agy, '--model', 'gemini-4-neon-high', '--mode', 'plan']),
-            ('claude', [claude, '--model', 'opus', '--effort', 'high', '--tools', 'Read,Grep,Glob']),
-            ('codex', [codex, '--model', 'gpt-6.3-astra', '-c', 'model_reasoning_effort="high"', '--sandbox', 'read-only'])]
+    return [('agy', [agy, '--model', neon, '--mode', 'plan']),
+            ('claude', [claude, '--model', models['claude']['opus'], '--effort', 'high', '--tools', 'Read,Grep,Glob']),
+            ('codex', [codex, '--model', models['codex']['astra'], '-c', 'model_reasoning_effort="high"', '--sandbox', 'read-only'])]
 
 
 def action(command, **args):

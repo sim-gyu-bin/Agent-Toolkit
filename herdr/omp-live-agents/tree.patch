@@ -1,0 +1,130 @@
+--- a/agents.js
++++ b/agents.js
+@@ -2,4 +2,6 @@
+ import { h_flex } from "gpui-base";
+ import { agents, terminals, panes, focused, spaces, hc, run, shared, setAgentOrder, window, layoutOptions } from "herdr";
++import { appHome, exec, notify } from "herdr";
++const bridge = (...args) => exec("/usr/bin/python3", ["-I", `${appHome()}/mods/omp-live-agents/bridge.py`, ...args]);
+ 
+ const rank = { blocked: 4, done: 3, working: 2, idle: 1 };
+@@ -91,4 +93,18 @@
+ 
+     if (persist) cx.timer.every(30000, cx => { if (window()?.visible && agents().length) cx.notify(); });
++    this.omp = {};
++    if (persist) cx.timer.every(2500, cx => {
++      if (this.refreshing || !window()?.visible) return;
++      const ids = agents().filter(a => a.app === "omp" && !a.address.includes("/")).map(a => a.address);
++      if (!ids.length) { this.omp = {}; return; }
++      this.refreshing = true;
++      cx.spawn(async cx => {
++        try {
++          const result = await bridge("list", ...ids);
++          const next = result.code === 0 ? JSON.parse(result.stdout) : {};
++          if (JSON.stringify(next) !== JSON.stringify(this.omp)) { this.omp = next; cx.notify(); }
++        } finally { this.refreshing = false; }
++      });
++    });
+   }
+ 
+@@ -183,4 +199,16 @@
+     }
+     if (this.persist) localStorage.setItem("agents.changed", JSON.stringify(this.changed));
++  }
++
++  focusOmp(a, target, cx) {
++    const state = this.omp[a.address];
++    run("pane.focus", { pane: a.pane });
++    if (!state || (target === null && !state.view)) return;
++    cx.spawn(async () => {
++      try {
++        const res = await bridge("focus", a.address, String(state.pid), state.session, JSON.stringify(target));
++        if (res.code) throw Error(res.stderr.trim());
++      } catch (e) { notify({ title: "OMP 화면 전환", body: String(e), level: "warning" }); }
++    });
+   }
+ 
+@@ -206,5 +234,5 @@
+         cx.notify();
+       })
+-      .on_click(() => run("pane.focus", { pane: a.pane }))
++      .on_click((_e,cx) => this.focusOmp(a, null, cx))
+       .when(Boolean(pic), el => el.child(div().id(`agent-icon-${a.address}`).flex_none().child(pic)
+         .when(members.length > 0 && !forced, icon => icon.on_click(toggle))))
+@@ -213,10 +241,10 @@
+         .when(full && Boolean(detail), el => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`· ${detail}`))))
+       .when(Boolean(machine), el => el.child(div().text_size(10).text_color(t.dim).child(machine)))
+-      .when(members.length > 0, el => el.child(h_flex().id(`helper-fold-${a.address}`).gap(2).flex_none().items_center()
+-        .text_size(11.5).text_color(folded ? t[helperStatus] ?? t.dim : t.dim)
+-        .when(!forced, btn => btn.h(18).px(3).rounded(4).cursor_pointer()
+-          .hover(s => s.bg(t.hover).text_color(t.foreground))
+-          .on_click(toggle).tooltip(folded ? "Show helpers" : "Hide helpers"))
+-        .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11))
++      .when(members.length > 0, el => el.child(h_flex().id(`helper-fold-${a.address}`).h(26).px(5).gap(2).flex_none().items_center().justify_center()
++        .text_size(12).text_color(t.muted)
++        .when(folded, btn => btn.text_color(t[helperStatus] ?? t.foreground))
++        .when(!forced, btn => btn.cursor_pointer().hover(s => s.text_color(t.foreground))
++          .on_click(toggle).tooltip(folded ? "서브에이전트 펼치기" : "서브에이전트 접기"))
++        .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(16))
+         .when(folded, btn => btn.child(String(members.length)))))
+       .when(this.hovered === a.address, el => el.child(
+@@ -235,10 +263,13 @@
+   subRow(t, parent, { terminal: k, status, lines }, shown, listed, byPriority) {
+     const pic = appIcon(k.program, 14, t);
+-    return h_flex().id(`helper-${parent}-${k.address}`).h(26).pl(28).pr(8).rounded(7).flex_none().items_center()
++    return h_flex().id(`helper-${parent}-${k.address}`).h(26).pl(15).pr(8).rounded(7).flex_none().items_center()
+       .when(k.address === shown, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).cursor_pointer()
+-      .on_click(() => run(listed.has(k.address) ? "pane.focus" : "terminal.peek", { terminal: k.address }))
+-      .children(lines.map(line => div().self_start().mt(-4).w(9).h(17).mr(4).flex_none()
+-        .when(Boolean(line), el => el.border_l(1.5).border_color(t.input))
+-        .when(line === "└" || line === "├", el => el.border_b(1.5).rounded_bl(6))))
++      .on_click((_e,cx) => k.ompParent ? this.focusOmp(k.ompParent, k.id, cx) : run(listed.has(k.address) ? "pane.focus" : "terminal.peek", { terminal: k.address }))
++      .children(lines.map(line => div().flex().flex_col().w(10).h(26).mr(5).flex_none().children([
++        div().h(13).w(10).when(Boolean(line), el => el.border_l(1).border_color(t.input))
++          .when(line === "├" || line === "└", el => el.border_b(1))
++          .when(line === "└", el => el.rounded_bl(4)),
++        div().h(13).when(line === "├" || line === "│", el => el.border_l(1).border_color(t.input)),
++      ])))
+       .when(Boolean(pic), el => el.child(div().mr(8).child(pic)))
+       .child(div().flex_1().min_w(0).truncate().text_color(k.address === shown ? t.foreground : t.muted).child(k.name || k.template || k.program?.name || k.address))
+@@ -274,4 +305,12 @@
+     };
+     const helpers = new Map(list.map(a => [a.address, tree(a.address)]));
++    for (const a of list) {
++      if (a.app !== "omp") continue;
++      const rows = this.omp[a.address]?.rows ?? [];
++      rows.forEach((r,i) => helpers.get(a.address).push({
++        terminal: {address:`omp:${a.address}:${r.id}`, id:r.id, ompParent:a, name:r.role && r.role !== r.id ? `${r.id} · ${r.role}` : r.id},
++        status:r.status, lines:[i === rows.length - 1 ? "└" : "├"],
++      }));
++    }
+     const nested = new Set([...helpers.values()].flatMap(ks => ks.map(k => k.terminal.address)));
+     const status = a => [a.status, ...helpers.get(a.address).map(k => k.status === "done" ? "idle" : k.status)]
+--- a/main.js
++++ b/main.js
+@@ -72,5 +72,5 @@
+     const machine = spaces().find(s => s.active)?.machine ?? null;
+     const label = machine ?? "This computer";
+-    const openMachines = () => openOverlay({ mod: "sheet-side", kind: "popup", width: 220, height: 320,
++    const openMachines = () => openOverlay({ mod: "omp-live-agents", kind: "popup", width: 220, height: 320,
+       props: { menu: "machines" } });
+     const { app, mode } = updates();
+--- a/spaces.js
++++ b/spaces.js
+@@ -351,5 +351,5 @@
+ 
+   menu(w) {
+-    openOverlay({ mod: "sheet-side", kind: "popup", width: 216, height: 260, props: { menu: "space", space: w.id } });
++    openOverlay({ mod: "omp-live-agents", kind: "popup", width: 216, height: 260, props: { menu: "space", space: w.id } });
+   }
+ 
+--- a/mod.json
++++ b/mod.json
+@@ -1 +1,7 @@
+-{ "place": "none" }
++{
++  "place": "none",
++  "cloned_from": {
++    "name": "sheet-side",
++    "version": "0.1.21"
++  }
++}

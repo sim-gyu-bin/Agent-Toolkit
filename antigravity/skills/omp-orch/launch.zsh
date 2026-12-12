@@ -2,15 +2,17 @@
 () {
   emulate -L zsh
   (( $# == 4 )) || return 2
-  local cwd=$1 spec model effort
+  local cwd=$1 spec model effort ids
+  local config=${${(%):-%x}:A:h:h:h:h}/models.json
+  ids=$(jq -er '.codex | [.astra, .sol] | if all(.[]; type == "string" and test("^[A-Za-z0-9][A-Za-z0-9._-]*$")) then join(" ") else error("Astra/Sol 모델 ID 오류") end' "$config") || return 2
   local -a roles
   shift
   for spec in "$@"; do
     model=${spec%%:*}; effort=${spec#*:}
     case $effort in low|medium|high|xhigh) ;; *) return 2 ;; esac
     case $model in
-      astra) roles+=("openai-codex/gpt-6.3-astra:${effort}") ;;
-      sol)   roles+=("openai-codex/gpt-6.2-sol:${effort}") ;;
+      astra) roles+=("openai-codex/${ids%% *}:${effort}") ;;
+      sol)   roles+=("openai-codex/${ids#* }:${effort}") ;;
       *) return 2 ;;
     esac
   done
