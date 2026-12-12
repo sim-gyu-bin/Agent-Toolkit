@@ -54,7 +54,7 @@ test ! -e "$home/commands/claude.md" && ln -s "$(pwd -P)/omp/commands/claude.md"
 
 ## Codex CLI 위임 (Herdr Desktop)
 
-`/codex 이 변경을 읽고 리뷰해줘`는 현재 OMP 페인 아래에 Codex CLI를 열고 **GPT-6.2 Astra High**로 작업을 위임합니다. `/codex gpt-6.2-astra medium 로그인 흐름을 설명해줘`처럼 이번 작업만 다르게 지정할 수 있습니다. 다른 모델 ID는 `/codex --model 모델ID 강도 작업` 형식으로 지정하세요. OMP가 결과를 검증한 후 자신이 만든 페인만 닫습니다. 로그인·신뢰·승인은 사용자가 진행합니다.
+`/codex 이 변경을 읽고 리뷰해줘`는 현재 OMP 페인 아래에 Codex CLI를 열고 **GPT-6.3 Astra High**로 작업을 위임합니다. `/codex gpt-6.3-astra medium 로그인 흐름을 설명해줘`처럼 이번 작업만 다르게 지정할 수 있습니다. 다른 모델 ID는 `/codex --model 모델ID 강도 작업` 형식으로 지정하세요. OMP가 결과를 검증한 후 자신이 만든 페인만 닫습니다. 로그인·신뢰·승인은 사용자가 진행합니다.
 
 Herdr Desktop, Python 3, `PATH`에서 실행 가능한 `codex`가 필요합니다. 다른 기기에서는 저장소 루트에서 아래처럼 등록하고 OMP를 새로 여세요.
 

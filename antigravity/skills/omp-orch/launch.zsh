@@ -7,9 +7,12 @@
   shift
   for spec in "$@"; do
     model=${spec%%:*}; effort=${spec#*:}
-    case $model in sol|astra) ;; *) return 2 ;; esac
     case $effort in low|medium|high|xhigh) ;; *) return 2 ;; esac
-    roles+=("openai-codex/gpt-6.2-${model}:${effort}")
+    case $model in
+      astra) roles+=("openai-codex/gpt-6.3-astra:${effort}") ;;
+      sol)   roles+=("openai-codex/gpt-6.2-sol:${effort}") ;;
+      *) return 2 ;;
+    esac
   done
   cd -- "$cwd" || return 1
   (( $+aliases[omp-max] )) || { print -u2 'omp-max 별칭 없음'; return 1; }

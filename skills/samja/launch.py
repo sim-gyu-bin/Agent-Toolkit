@@ -25,7 +25,7 @@ def workers():
         sys.exit('PATH에서 codex를 찾을 수 없습니다.')
     return [('agy', [agy, '--model', 'gemini-4-neon-high', '--mode', 'plan']),
             ('claude', [claude, '--model', 'opus', '--effort', 'high', '--tools', 'Read,Grep,Glob']),
-            ('codex', [codex, '--model', 'gpt-6.2-astra', '-c', 'model_reasoning_effort="high"', '--sandbox', 'read-only'])]
+            ('codex', [codex, '--model', 'gpt-6.3-astra', '-c', 'model_reasoning_effort="high"', '--sandbox', 'read-only'])]
 
 
 def action(command, **args):

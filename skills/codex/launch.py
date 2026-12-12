@@ -18,7 +18,7 @@ def main():
     parser.add_argument('selection', nargs='*', metavar='모델·강도')
     parser.add_argument('--check', action='store_true', help='실행 인자를 확인하고 분할하지 않음')
     args = parser.parse_args()
-    selection = args.selection or ('gpt-6.2-astra', 'high')
+    selection = args.selection or ('gpt-6.3-astra', 'high')
     if len(selection) != 2:
         parser.error('모델과 강도를 함께 지정하세요.')
     model, effort = selection
