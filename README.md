@@ -76,6 +76,23 @@ test ! -e "$dir/omp-orch" && test ! -L "$dir/omp-orch" && ln -s "$(pwd -P)/antig
 }
 ```
 
+## Antigravity 상태줄
+
+`omp-orch` 스킬을 위 안내대로 연결한 뒤 `~/.gemini/antigravity-cli/settings.json`의 `statusLine`에 다음 설정을 병합하세요. 경로는 저장소의 실제 절대 경로로 바꾸고, `antigravity/statusline/`의 `statusline.py`와 `statusline_token_meter.py`는 같은 폴더에 두세요.
+
+```json
+{
+  "statusLine": {
+    "type": "command",
+    "command": "python3 -B /absolute/path/Agent-Toolkit/antigravity/statusline/statusline.py",
+    "enabled": true,
+    "stack_with_default": true
+  }
+}
+```
+
+기본 상태줄 아래에 현재 대화의 위임 상태, 생성 속도(`tok/s`), 컨텍스트 사용량을 오른쪽 정렬로 표시합니다. 초록색 `● omp-orch ON`은 위임 활성화, 회색 `○ omp-orch OFF`는 비활성화입니다. 상태를 읽지 못하면 `? omp-orch`로 표시합니다. 폭이 좁으면 상태 기호만 남기고, 기호도 들어가지 않으면 속도와 컨텍스트를 우선합니다.
+
 ## Antigravity 위임 (Herdr Desktop)
 
 `/agy 로그인 흐름 조사해줘`는 현재 OMP 페인 아래에 새 페인을 열고 **Gemini Neon High**로 작업을 위임합니다. `/agy opus high 이 변경 리뷰해줘`처럼 모델·강도를 함께 지정할 수 있습니다. 별칭은 `neon`, `carbon`, `hydrogen`, `opus`, `sonnet`이며 실제 계정의 `agy models` 목록에 없는 조합은 실행하지 않습니다. OMP가 결과를 검증하며 로그인·신뢰 승인은 사용자가 직접 합니다.

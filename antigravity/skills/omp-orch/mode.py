@@ -38,7 +38,14 @@ def connect():
 def mode(key, action='status'):
     if action not in ('on', 'off', 'status'):
         raise ValueError('on, off, status 중 하나를 지정하세요.')
-    with connect() as db:
+    if action == 'status':
+        if not DB.exists():
+            return {'mode': 'off', 'last_pane': None}
+        # 상태줄 갱신은 DB를 만들거나 쓰기 잠금을 기다리지 않는다.
+        connection = sqlite3.connect(DB.as_uri() + '?mode=ro', uri=True, timeout=0)
+    else:
+        connection = connect()
+    with connection as db:
         if action != 'status':
             db.execute('''INSERT INTO modes(id, enabled) VALUES (?, ?)
                           ON CONFLICT(id) DO UPDATE SET enabled=excluded.enabled, notified=NULL
