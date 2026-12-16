@@ -108,6 +108,10 @@ test ! -e "$home/commands/codex.md" && ln -s "$(pwd -P)/omp/commands/codex.md" "
 
 세 CLI를 모두 준비하고 다른 작업자가 없는 상태에서 사용하세요. 작업자 수 정책이 2명이라면 `/samja` 전용 예외를 먼저 승인해야 합니다. 기존 페인을 닫거나 승인 화면을 대신 처리하지 않습니다. 저장소 루트에서 `skills/samja`와 `omp/commands/samja.md`를 다른 명령과 같은 이름·위치로 전역 연결한 뒤 OMP를 새로 여세요.
 
+[삼자 실행기](skills/samja/samja.py)는 `start` 한 번으로 세 초안을 병렬 회수합니다. `discuss`는 이견이 있는 작업자 한 명에게만 전달하고, `wait`는 전송 없이 미회수 답변만 기다립니다. 검증을 마치면 `close`가 해당 실행의 페인을 역순 정리합니다. 답변이 누락되거나 작업자가 바뀌면 자동으로 닫지 않습니다.
+
+`preflight_ms`는 사전 검사, `layout_ms`는 배치, `ready_ms`는 각 페인의 준비, `response_ms`는 각 요청의 전송부터 회수, `debate_ms`는 추가 토론 응답 누계, `cleanup_ms`는 정리, `total_ms`는 OMP 판단과 대기를 포함한 총 경과 시간입니다. 병렬 구간은 겹치므로 더하지 않습니다. Antigravity 모델 확인 결과는 5분간 재사용합니다. 계정 변경 직후에는 `python3 -B skills/samja/samja.py check --refresh`로 페인을 열지 않고 다시 확인하세요. 실행기는 `~/Library/Caches/Agent-Toolkit/samja`에 확인 시각과 복구용 실행 정보만 보관하며 질문·답변·화면은 저장하지 않습니다.
+
 ## 프로젝트 Wiki (OMP)
 
 [llm-wiki](skills/llm-wiki/SKILL.md)는 프로젝트 문서를 조회(Query)·기록(Ingest)·대조(Lint)하는 스킬입니다. 전역 등록 대신 필요한 프로젝트에만 설치하세요. 대상 프로젝트 루트에 `.omp/skills/llm-wiki/`가 없다면 이 저장소의 `skills/llm-wiki/` 폴더를 그 위치에 복사합니다. 이미 같은 이름의 스킬이 있으면 덮어쓰지 말고 기존 규칙을 유지하세요.
