@@ -1,22 +1,10 @@
-# 대화형 zsh에서 source한다. 인자: 프로젝트, 메인, 일반 작업자, 고위험 작업자.
-() {
-  emulate -L zsh
-  (( $# == 4 )) || return 2
-  local cwd=$1 spec model effort ids
-  local config=${${(%):-%x}:A:h:h:h:h}/models.json
-  ids=$(jq -er '.codex | [.astra, .sol] | if all(.[]; type == "string" and test("^[A-Za-z0-9][A-Za-z0-9._-]*$")) then join(" ") else error("Astra/Sol 모델 ID 오류") end' "$config") || return 2
-  local -a roles
-  shift
-  for spec in "$@"; do
-    model=${spec%%:*}; effort=${spec#*:}
-    case $effort in low|medium|high|xhigh) ;; *) return 2 ;; esac
-    case $model in
-      astra) roles+=("openai-codex/${ids%% *}:${effort}") ;;
-      sol)   roles+=("openai-codex/${ids#* }:${effort}") ;;
-      *) return 2 ;;
-    esac
-  done
-  cd -- "$cwd" || return 1
-  (( $+aliases[omp-max] )) || { print -u2 'omp-max 별칭 없음'; return 1; }
-  omp-max -c --model "${roles[1]%:*}" --thinking "${roles[1]##*:}" --config =(printf 'task:\n  agentModelOverrides:\n    task: "%s"\n    scout: "%s"\n    sonic: "%s"\n    task-high: "%s"\n    reviewer: "%s"\n    security-reviewer: "%s"\n' "$roles[2]" "$roles[2]" "$roles[2]" "$roles[3]" "$roles[3]" "$roles[3]")
-} "$@"
+# -f는 .zshrc를 건너뛰고 -i는 OMP가 별도 전면 프로세스 그룹을 갖도록 한다.
+emulate -L zsh
+# 마지막 인자는 대기 재개 시 호출자와 작업을 식별한다.
+(( $# == 8 )) || exit 2
+cd -- "$1" || exit 1
+export PATH="$2" OMP_HERDR_WORKER=1
+[[ -o monitor ]] || exit 1
+# 임시 역할 설정은 OMP가 종료될 때까지 이 셸이 유지한다.
+"$3" --config "$4" -c --model "$5" --thinking "$6" \
+  --config =(print -r -- "$7") --extension "${0:A:h}/worker.ts"

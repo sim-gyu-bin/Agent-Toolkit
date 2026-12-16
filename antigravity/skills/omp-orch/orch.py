@@ -1,0 +1,222 @@
+"""Antigravity에서 한 번 실행해 OMP의 한 턴만 위임한다."""
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+import socket
+import subprocess
+import sys
+import time
+
+HERE = Path(__file__).resolve().parent
+SHELL = ['/bin/zsh', '-fi', str(HERE / 'launch.zsh')]
+CWD = Path.cwd().resolve()
+PARENT = os.getenv('HC_TERMINAL_ID', '')
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def call(*args, timeout=10, data=None):
+    return subprocess.check_output(args, text=True, timeout=timeout, input=data)
+
+
+def api(*args, **kwargs):
+    return json.loads(call(*args, **kwargs))
+
+
+def report(**fields):
+    print(json.dumps(fields, ensure_ascii=False), flush=True)
+
+
+def panes():
+    return [t for s in api('herdr-app', 'ls')['spaces'] for tab in s['tabs'] for t in tab['terminals']]
+
+
+def parent_pane():
+    require(PARENT and Path(os.getenv('HC_TERMINAL_SOCKET', '')).is_socket(), 'Herdr Desktop 내부에서 실행하세요.')
+    matches = [t for t in panes() if t['terminal'] == PARENT and t.get('pane')]
+    require(len(matches) == 1, '호출 페인 식별 실패')
+    state = api('hc', 'get', PARENT)
+    require(state['foreground']['name'] == 'agy' and state['status']['app'] == 'antigravity'
+            and not {'agy-worker', 'samja-worker'}.intersection(state['argv']), 'Antigravity 메인에서만 실행하세요.')
+    return matches[0]['pane']
+
+
+def check_sessions():
+    local = []
+    for t in api('hc', 'ls', '--json')['terminals']:
+        if t['agent'] == 'omp' and '/' not in t['address']:
+            info = api('hc', 'get', t['address'])
+            fg = info['foreground']
+            require(fg and fg.get('cwd'), 'OMP 작업 경로 확인 실패')
+            fg['cwd'] = os.path.realpath(fg['cwd'])
+            local.append({'foreground': fg})
+    decision = api('jq', '--arg', 'cwd', str(CWD), '-f', HERE / 'select-pane.jq', data=json.dumps(local))
+    if decision['action'] != 'open':
+        raise RuntimeError(decision['reason'])
+    # Herdr 밖에서 시작한 세션도 보호한다. OMP 내부 데몬과 브라우저 릴레이는 세션이 아니다.
+    pids = []
+    for line in call('ps', '-axww', '-o', 'pid=,comm=,args=').splitlines():
+        parts = line.split(None, 3)
+        if len(parts) >= 3 and os.path.basename(parts[1]) == 'omp':
+            if len(parts) == 4 and parts[3].startswith(('__omp_worker_', 'browser-relay')):
+                continue
+            pids.append(parts[0])
+    if pids:
+        paths = call('lsof', '-nP', '-a', '-p', ','.join(pids), '-d', 'cwd', '-Fpn')
+        dirs = [line[1:] for line in paths.splitlines() if line.startswith('n/')]
+        require(len(dirs) == len(pids) and all(Path(d).resolve() != CWD for d in dirs),
+                '같은 프로젝트에 OMP가 있거나 프로세스 경로를 확인할 수 없습니다.')
+
+
+def launch_args(specs):
+    models = json.loads((HERE.parents[2] / 'models.json').read_text())['codex']
+    roles = []
+    for spec in specs:
+        require(re.fullmatch(r'(astra|sol):(low|medium|high|xhigh)', spec), '역할은 astra:high 또는 sol:medium 형태로 지정하세요.')
+        alias, effort = spec.split(':')
+        model = models[alias]
+        require(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*', model), '모델 ID 오류')
+        roles.append(f'openai-codex/{model}:{effort}')
+    main, general, review = roles
+    overrides = dict.fromkeys(('task', 'scout', 'sonic'), general)
+    overrides.update(dict.fromkeys(('task-high', 'reviewer', 'security-reviewer'), review))
+    overlay = Path.home() / '.omp/agent/config-omp-max.yml'
+    omp = shutil.which('omp')
+    require(omp and overlay.is_file(), 'omp 또는 omp-max 설정을 찾을 수 없습니다.')
+    return [*SHELL, str(CWD), os.environ['PATH'], omp,
+            str(overlay), *main.split(':'), json.dumps({'task': {'agentModelOverrides': overrides}})]
+
+
+def snapshot(term, pid):
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.settimeout(2)
+        sock.connect(f'/tmp/omp-orch-{os.getuid()}/{term}-{pid}.sock')
+        with sock.makefile('rb') as stream:
+            return json.loads(stream.readline())
+
+
+def identity(term, argv):
+    state = api('hc', 'get', term)
+    require(state['state'] == 'live' and state['argv'] == argv, '작업자 실행 인자가 변경됐습니다.')
+    fg = state.get('foreground') or {}
+    status = (state.get('status') or {}).get('state')
+    require(status not in ('blocked', 'error'), '승인 대기 또는 오류입니다. 페인을 확인하세요.')
+    if fg.get('name') != 'omp':
+        return None, status
+    args = fg['argv'][1:]
+    require(Path(fg['cwd']).resolve() == CWD and len(args) == 11
+            and args[:8] == ['--config', argv[6], '-c', '--model', argv[7], '--thinking', argv[8], '--config']
+            and args[9:] == ['--extension', str(HERE / 'worker.ts')]
+            and Path(args[8]).read_text().strip() == argv[9], 'OMP 경로·모델·역할 설정 불일치')
+    return fg['pid'], status
+
+
+def ready(term, argv):
+    deadline = time.monotonic() + 35
+    delay = 0.05
+    while time.monotonic() < deadline:
+        pid, status = identity(term, argv)
+        if pid and status in ('idle', 'done'):
+            try:
+                state = snapshot(term, pid)
+            except (FileNotFoundError, ConnectionRefusedError):
+                pass
+            else:
+                if state['idle']:
+                    return pid, state['session'], status
+        time.sleep(delay)
+        delay = min(delay * 1.6, 0.4)
+    raise RuntimeError('입력 준비를 확인하지 못했습니다. 전송하지 않았습니다.')
+
+
+def matching_pane(term, pane):
+    matches = [t for t in panes() if t.get('pane') == pane and t['terminal'] == term]
+    require(len(matches) == 1, '페인 소유권 확인 실패')
+    return matches[0]
+
+
+def start_worker(parent, request, argv, task, timeout):
+    start = time.monotonic()
+    argv.append(f'{PARENT}:{request}')
+    with (HERE / 'launch.zsh').open() as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        check_sessions()
+        split = api('herdr-app', 'do', 'pane.split', json.dumps(dict(pane=parent, direction='down', argv=argv)))
+        pane, term = split['pane'], split['terminal']
+        require(pane and pane != parent and term and term != PARENT, '새 페인 식별 실패')
+        report(pane=pane, terminal=term, request=request)
+        pid, session, status = ready(term, argv)
+        matching_pane(term, pane)
+    sent = time.monotonic()
+    report(pid=pid, ready_ms=round((sent-start)*1000), resume=[term, pane, str(pid), session, request])
+    command = ['hc', 'send', '--json', '--wait', '--timeout', str(timeout)]
+    if status == 'idle':
+        command.extend(['--if', 'idle'])
+    result = api(*command, term, f'[omp-orch:{request}]\n{task}', timeout=timeout+75)
+    finish(term, pane, pid, session, request, argv, result.get('wait', result))
+
+
+def finish(term, pane, pid, session, request, argv, wait):
+    report(wait=wait)
+    require(wait['terminal'] == term, '다른 터미널의 대기 응답입니다.')
+    if not (wait['ended'] and wait['reason'] == 'status' and wait['status'] in ('done', 'idle')):
+        return
+    ended = time.monotonic()
+    state = snapshot(term, pid)
+    require(state.get('request') == request and state['session'] == session and state.get('answer'),
+            '이번 요청의 최종 답변을 확인하지 못했습니다. hc read로 확인하세요.')
+    report(answer=state['answer'])
+    require(state['idle'] and not matching_pane(term, pane).get('sub_agents'), '입력 또는 서브 작업이 남아 있습니다.')
+    current, status = identity(term, argv)
+    require(current == pid and status in ('done', 'idle') and snapshot(term, pid) == state,
+            '작업자나 입력 상태가 변경됐습니다.')
+    call('herdr-app', 'do', 'pane.close', json.dumps({'pane': pane}))
+    require(not any(t.get('pane') == pane for t in panes()), '페인 종료 확인 실패')
+    report(closed=True, cleanup_ms=round((time.monotonic()-ended)*1000))
+
+
+def run(args):
+    require(args.timeout > 0, '대기 시간은 양수여야 합니다.')
+    if args.resume:
+        require(not args.roles and not args.check, '대기 재개에는 역할을 지정하지 마세요.')
+        parent_pane()
+        term, pane, pid, session, request = args.resume
+        argv = api('hc', 'get', term)['argv']
+        require(len(argv) == 11 and argv[:3] == SHELL
+                and argv[-1] == f'{PARENT}:{request}', '이 호출자가 시작한 작업이 아닙니다.')
+        matching_pane(term, pane)
+        require(identity(term, argv)[0] == int(pid), '작업자 PID 변경')
+        wait = api('hc', 'wait', '--json', '--timeout', str(args.timeout), term, timeout=args.timeout+10)
+        finish(term, pane, int(pid), session, request, argv, wait)
+        return
+    require(len(args.roles) == 3, '메인·일반·고위험 역할 세 개를 지정하세요.')
+    argv = launch_args(args.roles)
+    if args.check:
+        report(model=argv[7], thinking=argv[8], **json.loads(argv[9]))
+        return
+    parent = parent_pane()
+    task = sys.stdin.read().strip()
+    require(task, '표준 입력으로 위임 내용을 전달하세요.')
+    start_worker(parent, secrets.token_hex(16), argv, task, args.timeout)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('roles', nargs='*', metavar='모델:강도')
+    parser.add_argument('--resume', nargs=5, metavar=('터미널', '페인', 'PID', '세션', '요청'))
+    parser.add_argument('--check', action='store_true')
+    parser.add_argument('--timeout', type=int, default=180)
+    try:
+        run(parser.parse_args())
+    except subprocess.SubprocessError as exc:
+        sys.exit(f'외부 명령 실패: {exc.cmd[0]}. 전송 여부와 페인 상태를 확인하세요. 자동 재전송 금지.')
+    except (OSError, ValueError, KeyError, RuntimeError) as exc:
+        sys.exit(f'위임 중단: {exc}. 자동 재전송하지 마세요.')
