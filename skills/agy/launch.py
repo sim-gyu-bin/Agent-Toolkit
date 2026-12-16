@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import sys
@@ -40,10 +41,8 @@ def main():
     if args.check:
         print(model)
         return
-    argv = ["/bin/sh", "-c", 'cd "$1" && exec "$2" --model "$3"', "agy-worker",
-            os.getcwd(), agy, model]
-    request = {"pane": sources[0]["pane"], "direction": "down", "argv": argv}
-    result = json.loads(capture("herdr-app", "do", "pane.split", json.dumps(request)))
+    session = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'herdr/workers.py'))['WorkerSession']()
+    result, argv = session.split(sources[0]['pane'], 'agy', [agy, '--model', model])
     pane, terminal = result.get("pane"), result.get("terminal")
     if not pane or not terminal or pane == sources[0]["pane"] or terminal == parent:
         sys.exit(f"새 작업자 식별 실패: {result}. 중복 실행하지 마세요.")

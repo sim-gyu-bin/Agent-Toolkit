@@ -1,6 +1,7 @@
 """Antigravity에서 한 번 실행해 OMP의 한 턴만 위임한다."""
 import argparse
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -143,11 +144,21 @@ def matching_pane(term, pane):
     return matches[0]
 
 
+def project_lock():
+    directory = Path.home() / 'Library/Caches/Agent-Toolkit/locks'
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    key = hashlib.sha256(os.fsencode(CWD)).hexdigest()
+    return (directory / f'orch-{key}').open('a')
+
+
 def start_worker(parent, request, argv, task, timeout):
     start = time.monotonic()
     argv.append(f'{PARENT}:{request}')
-    with (HERE / 'launch.zsh').open() as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with project_lock() as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError('같은 프로젝트에서 OMP 재개를 준비 중입니다.') from None
         check_sessions()
         split = api('herdr-app', 'do', 'pane.split', json.dumps(dict(pane=parent, direction='down', argv=argv)))
         pane, term = split['pane'], split['terminal']

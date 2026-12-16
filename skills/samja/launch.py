@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 CACHE = Path.home() / 'Library/Caches/Agent-Toolkit/samja'
 PARENT = os.getenv('HC_TERMINAL_ID')
 NAMES = ('agy', 'claude', 'codex')
+WorkerSession = runpy.run_path(str(ROOT / 'skills/herdr/workers.py'))['WorkerSession']
 
 
 def require(ok, message):
@@ -74,23 +75,11 @@ def check_neon(cmd, refresh):
     return 'miss'
 
 
-def check_workers():
-    live = [t['address'] for t in hc('ls')['terminals'] if t['address'] != PARENT and t['state'] == 'live']
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        for info in pool.map(get, live):
-            argv = info.get('argv') or []
-            if (argv[3:4] in (['samja-worker'], ['agy-worker'], ['claude-worker']) or info.get('parent') == PARENT
-                    or (argv and Path(argv[0]).name == 'codex' and '--cd' in argv)
-                    or any(a.endswith('/omp-orch/launch.zsh') for a in argv[:3])
-                    or (info.get('status') or {}).get('state') == 'blocked'):
-                raise RuntimeError(f"기존 작업자 또는 승인 대기: {info['address']}. 페인을 열지 않습니다.")
-
-
-def preflight(refresh):
+def preflight(refresh, session):
     cmds = commands()
     with ThreadPoolExecutor(max_workers=2) as pool:
         models = pool.submit(check_neon, cmds['agy'], refresh)
-        workers = pool.submit(check_workers)
+        workers = pool.submit(session.check, 3)
         sources = [t['pane'] for t in panes() if t.get('terminal') == PARENT and t.get('pane')]
         require(len(sources) == 1, '호출 페인을 식별할 수 없습니다.')
         workers.result()
@@ -127,12 +116,12 @@ def prepare_thirds(source, ids, terminals):
     require(left == target, '세 작업자 너비 조정 실패')
 
 
-def launch(source, cmds, run, ready):
+def launch(source, cmds, session, ready):
     start = time.monotonic()
     ids, terminals, futures = [], [], {}
     with ThreadPoolExecutor(max_workers=3) as pool:
         for name, cmd in cmds.items():
-            argv = ['/bin/sh', '-c', 'cd "$1" && shift 2 && exec "$@"', 'samja-worker', os.getcwd(), run, *cmd]
+            argv = session.argv('samja', cmd)
             result = action('pane.split', pane=ids[-1] if ids else source,
                             direction='right' if ids else 'down', argv=argv)
             pane, term = result['pane'], result['terminal']

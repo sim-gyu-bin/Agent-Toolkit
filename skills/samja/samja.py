@@ -1,7 +1,6 @@
 """OMP가 요청한 삼자대질만 실행하고, 토론 개시와 최종 판정은 OMP에 맡긴다."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
-import fcntl
 import hashlib
 import json
 import os
@@ -12,7 +11,7 @@ import subprocess
 import sys
 import time
 
-from launch import CACHE, NAMES, PARENT, action, emit, get, hc, launch, ms, panes, preflight, require
+from launch import CACHE, NAMES, PARENT, WorkerSession, action, emit, get, hc, launch, ms, panes, preflight, require
 
 APPS = {'agy': ('antigravity', 'agy'), 'claude': ('claude', 'claude-code'), 'codex': ('codex',)}
 IDLE = ('idle', 'done')
@@ -39,7 +38,7 @@ def load(run):
 def owner():
     parent = get(PARENT)
     require(parent['foreground']['name'] == 'omp' and parent['status']['app'] == 'omp', 'OMP 메인에서만 실행하세요.')
-    return digest([PARENT, parent['foreground']['pid'], os.getcwd()])
+    return digest([os.environ['PI_SESSION_ID'], PARENT, parent['foreground']['pid'], os.getcwd()])
 
 
 def ready(name, pane, term, argv, start):
@@ -190,18 +189,18 @@ def main():
     if args.command in ('start', 'discuss'):
         body = sys.stdin.read().strip()
         require(body, '표준 입력에 질문과 허용 범위를 지정하세요.')
-    with open(__file__, 'rb') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    session = WorkerSession()
+    with session.lock():
         if args.command in ('start', 'check'):
             start = time.monotonic()
             caller = owner()
-            source, cmds, cache = preflight(args.refresh)
+            source, cmds, cache = preflight(args.refresh, session)
             emit(preflight_ms=ms(start), model_cache=cache, commands=cmds)
             if args.command == 'check':
                 return
             run = secrets.token_hex(12)
             emit(run=run)
-            workers, layout = launch(source, cmds, run, ready)
+            workers, layout = launch(source, cmds, session, ready)
             emit(layout_ms=layout, ready_ms={n: w['ready_ms'] for n, w in workers.items()})
             state = dict(run=run, owner=caller, start=start, workers=workers, debate_ms=0)
             exchange(state, NAMES, body, args.timeout)

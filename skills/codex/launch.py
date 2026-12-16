@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -42,8 +43,8 @@ def main():
     if args.check:
         print(json.dumps(argv))
         return
-    request = dict(pane=src[0], direction='down', argv=argv)
-    result = json.loads(capture('herdr-app', 'do', 'pane.split', json.dumps(request)))
+    session = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'herdr/workers.py'))['WorkerSession']()
+    result, argv = session.split(src[0], 'codex', argv)
     pane, terminal = result['pane'], result['terminal']
     if not pane or not terminal or pane == src[0] or terminal == parent or json.loads(capture('hc', 'get', terminal))['argv'] != argv:
         sys.exit('작업자 식별 또는 실행 인자 불일치. 작업을 전달하거나 중복 실행하지 마세요.')

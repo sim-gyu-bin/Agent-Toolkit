@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import sys
@@ -57,10 +58,8 @@ def main():
     if args.check:
         print(model, effort)
         return
-    argv = ['/bin/sh', '-c', 'cd "$1" && shift && exec "$@"', 'claude-worker', os.getcwd(),
-            cli, '--model', model, '--effort', effort]
-    request = dict(pane=panes[0], direction='down', argv=argv)
-    result = json.loads(capture('herdr-app', 'do', 'pane.split', json.dumps(request)))
+    session = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'herdr/workers.py'))['WorkerSession']()
+    result, argv = session.split(panes[0], 'claude', [cli, '--model', model, '--effort', effort])
     pane, terminal = result['pane'], result['terminal']
     if not pane or not terminal or pane == panes[0] or terminal == parent or json.loads(capture('hc', 'get', terminal))['argv'] != argv:
         sys.exit('작업자 식별 또는 실행 인자 불일치. 중복 실행하거나 작업을 전달하지 마세요.')
