@@ -12,6 +12,9 @@ import socket
 import subprocess
 import sys
 import time
+import sqlite3
+
+from mode import active_key, mode, remember_pane, require_on
 
 HERE = Path(__file__).resolve().parent
 SHELL = ['/bin/zsh', '-fi', str(HERE / 'launch.zsh')]
@@ -47,7 +50,7 @@ def parent_pane():
     state = api('hc', 'get', PARENT)
     require(state['foreground']['name'] == 'agy' and state['status']['app'] == 'antigravity'
             and not {'agy-worker', 'samja-worker'}.intersection(state['argv']), 'Antigravity 메인에서만 실행하세요.')
-    return matches[0]['pane']
+    return matches[0]['pane'], active_key(state['foreground']['pid'])
 
 
 def check_sessions():
@@ -151,21 +154,25 @@ def project_lock():
     return (directory / f'orch-{key}').open('a')
 
 
-def start_worker(parent, request, argv, task, timeout):
+def start_worker(parent, key, request, argv, task, timeout):
     start = time.monotonic()
-    argv.append(f'{PARENT}:{request}')
+    argv.append(f'{PARENT}:{key}:{request}')
     with project_lock() as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise RuntimeError('같은 프로젝트에서 OMP 재개를 준비 중입니다.') from None
         check_sessions()
+        require_on(key)
         split = api('herdr-app', 'do', 'pane.split', json.dumps(dict(pane=parent, direction='down', argv=argv)))
         pane, term = split['pane'], split['terminal']
         require(pane and pane != parent and term and term != PARENT, '새 페인 식별 실패')
         report(pane=pane, terminal=term, request=request)
+        remember_pane(key, pane)
         pid, session, status = ready(term, argv)
         matching_pane(term, pane)
+    require(parent_pane() == (parent, key), '준비 중 호출 대화가 변경되어 전송하지 않습니다.')
+    require_on(key)
     sent = time.monotonic()
     report(pid=pid, ready_ms=round((sent-start)*1000), resume=[term, pane, str(pid), session, request])
     command = ['hc', 'send', '--json', '--wait', '--timeout', str(timeout)]
@@ -196,13 +203,18 @@ def finish(term, pane, pid, session, request, argv, wait):
 
 def run(args):
     require(args.timeout > 0, '대기 시간은 양수여야 합니다.')
+    if args.mode:
+        require(not args.roles and not args.check and not args.resume, '모드 명령은 단독으로 실행하세요.')
+        _, key = parent_pane()
+        report(**mode(key, args.mode))
+        return
     if args.resume:
         require(not args.roles and not args.check, '대기 재개에는 역할을 지정하지 마세요.')
-        parent_pane()
+        _, key = parent_pane()
         term, pane, pid, session, request = args.resume
         argv = api('hc', 'get', term)['argv']
         require(len(argv) == 11 and argv[:3] == SHELL
-                and argv[-1] == f'{PARENT}:{request}', '이 호출자가 시작한 작업이 아닙니다.')
+                and argv[-1] == f'{PARENT}:{key}:{request}', '이 대화가 시작한 작업이 아닙니다.')
         matching_pane(term, pane)
         require(identity(term, argv)[0] == int(pid), '작업자 PID 변경')
         wait = api('hc', 'wait', '--json', '--timeout', str(args.timeout), term, timeout=args.timeout+10)
@@ -213,10 +225,11 @@ def run(args):
     if args.check:
         report(model=argv[7], thinking=argv[8], **json.loads(argv[9]))
         return
-    parent = parent_pane()
+    parent, key = parent_pane()
+    require_on(key)
     task = sys.stdin.read().strip()
     require(task, '표준 입력으로 위임 내용을 전달하세요.')
-    start_worker(parent, secrets.token_hex(16), argv, task, args.timeout)
+    start_worker(parent, key, secrets.token_hex(16), argv, task, args.timeout)
 
 
 if __name__ == '__main__':
@@ -224,10 +237,11 @@ if __name__ == '__main__':
     parser.add_argument('roles', nargs='*', metavar='모델:강도')
     parser.add_argument('--resume', nargs=5, metavar=('터미널', '페인', 'PID', '세션', '요청'))
     parser.add_argument('--check', action='store_true')
+    parser.add_argument('--mode', choices=('on', 'off', 'status'))
     parser.add_argument('--timeout', type=int, default=180)
     try:
         run(parser.parse_args())
     except subprocess.SubprocessError as exc:
         sys.exit(f'외부 명령 실패: {exc.cmd[0]}. 전송 여부와 페인 상태를 확인하세요. 자동 재전송 금지.')
-    except (OSError, ValueError, KeyError, RuntimeError) as exc:
+    except (OSError, ValueError, KeyError, RuntimeError, sqlite3.Error) as exc:
         sys.exit(f'위임 중단: {exc}. 자동 재전송하지 마세요.')

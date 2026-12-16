@@ -46,6 +46,8 @@ macOS의 Herdr Desktop 0.1.21 기본 `sheet-side`와 OMP 19.4.11 TUI 기준입�
 
 다른 프로젝트에서는 여러 Antigravity 세션이 동시에 `/omp-orch`를 시작할 수 있습니다. 같은 프로젝트는 `-c`가 같은 대화를 선택할 수 있으므로 한 번에 한 세션만 시작합니다. 다른 OMP 세션의 `/samja`와는 병행할 수 있습니다.
 
+`/omp-orch on`, `/omp-orch off`, `/omp-orch status`는 현재 Antigravity 대화에만 적용됩니다. 새 대화는 OFF이며 같은 대화를 `agy -c`로 다시 열면 이전 상태가 유지됩니다. 설치 전에 대화로만 설정했던 ON은 처음 한 번 다시 켜세요. 상태와 마지막 페인 정보는 `~/Library/Application Support/Agent-Toolkit/omp-orch.sqlite3`에 보관합니다. 대화 ID를 특정할 수 없으면 위임하지 않습니다.
+
 Antigravity가 [실행기](antigravity/skills/omp-orch/orch.py)를 한 번 호출하면 페인 생성부터 입력 준비 확인, 작업 전달, 답변 회수와 정리까지 처리합니다. `ready_ms`는 페인 생성 전 검사부터 전송 직전까지, `cleanup_ms`는 완료 감지부터 종료 확인까지의 시간입니다. 시간 초과 시 출력된 `resume` 값으로 대기만 이어갑니다. 사용자가 입력 중이거나 승인·서브 작업이 남으면 페인을 보존합니다.
 
 Antigravity는 작업마다 메인·일반 서브·고위험 서브의 Sol/Astra 모델과 추론 강도를 따로 선택합니다. 예: “메인은 Astra high, 탐색은 Sol medium으로”. 단순 작업에는 서브를 만들지 않으며 전역 프로필도 바꾸지 않습니다. 결과를 확인하면 이번에 만든 페인만 닫고, 승인 대기 중이거나 페인의 주인이 불분명하면 유지합니다. `/omp-orch status`는 상태 확인, `/omp-orch off`는 이후 위임 중지입니다.
@@ -56,6 +58,22 @@ macOS의 Herdr Desktop, `hc`, `herdr-app`, `jq`, `lsof`, Python 3, OMP 19.7.0 �
 dir="$HOME/.gemini/antigravity-cli/skills"
 mkdir -p "$dir"
 test ! -e "$dir/omp-orch" && test ! -L "$dir/omp-orch" && ln -s "$(pwd -P)/antigravity/skills/omp-orch" "$dir/omp-orch"
+```
+
+재개할 때 모드를 자동으로 알리려면 [Antigravity CLI 훅](https://antigravity.google/docs/hooks)(1.5.31에서 구성)의 `~/.gemini/config/hooks.json`에 아래 항목을 병합하고 CLI를 다시 여세요. 기존 훅을 덮어쓰지 마세요. `/hooks`에서 등록 여부를 확인할 수 있습니다. 훅은 대화 본문을 저장하지 않으며, 상태 변경이나 CLI 재실행 시에만 알립니다.
+
+```json
+{
+  "omp-orch": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "exec python3 -I -B \"$HOME/.gemini/antigravity-cli/skills/omp-orch/mode.py\"",
+        "timeout": 3
+      }
+    ]
+  }
+}
 ```
 
 ## Antigravity 위임 (Herdr Desktop)

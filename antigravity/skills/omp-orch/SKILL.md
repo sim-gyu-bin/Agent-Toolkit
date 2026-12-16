@@ -5,12 +5,18 @@ description: Antigravity CLI에서 /omp-orch on, off, status로 현재 대화의
 
 # OMP 위임 모드
 
-이 스킬에서 메인은 Antigravity다. 모드는 **이 대화에서만** 유지한다. 새 대화의 기본값은 off. 다른 대화나 터미널에서 모드를 가져오지 않는다.
+이 스킬에서 메인은 Antigravity다. 모드는 **현재 Antigravity 대화 ID별**로 저장한다. 새 대화는 OFF, `agy -c` 등으로 같은 대화를 열면 마지막 상태를 복원한다. 다른 대화·프로젝트·터미널의 상태나 과거 대화 기억으로 추측하지 않는다. 저장된 상태가 과거 지시보다 우선한다.
+
+모드 명령은 반드시 아래 실행기의 `--mode`에 `on`, `off`, `status` 중 요청한 동작 하나를 넣어 실행하고 JSON의 `mode`를 보고한다. 사용자가 명시한 경우에만 켜거나 끈다. 실패 시 성공으로 보고하거나 다른 ID를 선택하지 않는다.
+
+```sh
+python3 -B "$HOME/.gemini/antigravity-cli/skills/omp-orch/orch.py" --mode status
+```
 
 - `/omp-orch` 또는 `/omp-orch status`: 현재 모드와 마지막으로 사용한 페인을 보고한다. 페인을 열거나 작업을 보내지 않는다.
 - `/omp-orch on`: 이후 일반 작업 요청도 별도 접두어 없이 아래 절차로 처리한다. 반복 호출은 작업자를 만들지 않는다.
 - `/omp-orch off`: 이후 위임을 즉시 끈다. 진행 중인 작업을 중단하거나 기존 사용자 페인을 닫지 않는다.
-- 모드 확인·설정과 단순 대화에는 작업자를 만들지 않는다. 작업자에서 다시 위임하지 않는다. 모드를 기억하기 위해 사용자 설정이나 프로젝트 파일을 고치지 않는다.
+- 모드 확인·설정과 단순 대화에는 작업자를 만들지 않는다. 작업자에서 다시 위임하지 않는다. 상태 DB를 직접 편집하지 않는다. 일반 위임은 실행기가 ON 여부를 확인하므로 별도 조회하지 않는다. OFF 또는 식별 실패 시 우회하지 않는다.
 - 다른 프로젝트의 `/omp-orch`나 다른 OMP 세션의 `/samja`는 이 대화의 작업자 한도에 포함하지 않는다. 시작 잠금은 프로젝트별로 분리한다. 같은 프로젝트의 `-c` 중복 재개는 대화가 달라도 금지한다.
 
 ## 작업별 실행 옵션
@@ -24,7 +30,7 @@ Antigravity가 매번 OMP 메인, 일반 서브(`task`, `scout`, `sonic`), 고�
 현재 프로젝트 루트에서 사용자 환경의 작업자 한도와 저장소 지침을 지킨다. 이전 위임이 남았으면 겹쳐 실행하지 않는다. 아래 명령을 **한 번만** 호출한다. 세 인자는 순서대로 메인·일반 서브·고위험 서브다. 예시 본문 대신 결정·목표·허용 경로·서브 허용 여부와 역할별 제한·검증 기준을 넣는다. 본문은 인용한 heredoc으로 전달하고 본문과 겹치지 않는 종료 구분자를 쓴다.
 
 ```sh
-python3 "$HOME/.gemini/antigravity-cli/skills/omp-orch/orch.py" sol:medium sol:medium astra:high <<'OMP_TASK'
+python3 -B "$HOME/.gemini/antigravity-cli/skills/omp-orch/orch.py" sol:medium sol:medium astra:high <<'OMP_TASK'
 현재 프로젝트의 빌드 절차를 읽고 근거와 함께 요약하세요. 파일 수정·실행·서브 위임 금지.
 OMP_TASK
 ```
