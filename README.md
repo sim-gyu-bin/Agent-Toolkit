@@ -50,6 +50,8 @@ macOS의 Herdr Desktop 0.1.21 기본 `sheet-side`와 OMP 19.4.11 TUI 기준입�
 
 Antigravity가 [실행기](antigravity/skills/omp-orch/orch.py)를 한 번 호출하면 페인 생성부터 입력 준비 확인, 작업 전달, 답변 회수와 정리까지 처리합니다. `ready_ms`는 페인 생성 전 검사부터 전송 직전까지, `cleanup_ms`는 완료 감지부터 종료 확인까지의 시간입니다. 시간 초과 시 출력된 `resume` 값으로 대기만 이어갑니다. 사용자가 입력 중이거나 승인·서브 작업이 남으면 페인을 보존합니다.
 
+OMP 자동완성은 그대로 유지합니다. 화면에 보이는 제안이 아니라 편집기의 실제 입력 유무(`has_editor_input`)로 미전송 입력을 구분합니다. 입력 내용 자체는 전달하지 않습니다.
+
 Antigravity는 작업마다 메인·일반 서브·고위험 서브의 Sol/Astra 모델과 추론 강도를 따로 선택합니다. 예: “메인은 Astra high, 탐색은 Sol medium으로”. 단순 작업에는 서브를 만들지 않으며 전역 프로필도 바꾸지 않습니다. 결과를 확인하면 이번에 만든 페인만 닫고, 승인 대기 중이거나 페인의 주인이 불분명하면 유지합니다. `/omp-orch status`는 상태 확인, `/omp-orch off`는 이후 위임 중지입니다.
 
 macOS의 Herdr Desktop, `hc`, `herdr-app`, `jq`, `lsof`, Python 3, OMP 19.7.0 기준입니다. `zsh -fi`에서 `omp`에 `~/.omp/agent/config-omp-max.yml`, `-c`, 선택한 모델·강도와 역할 설정을 직접 전달합니다. `.zshrc`의 다른 별칭이나 초기화는 실행하지 않습니다. MCP·LSP 설정은 그대로 사용합니다. 저장소 루트에서 Antigravity CLI 전용 전역 스킬로 연결한 뒤 새 CLI에서 `/skills`로 확인하세요.

@@ -123,6 +123,13 @@ def identity(term, argv):
     return fg['pid'], status
 
 
+def check_editor(state, phase):
+    has_input = state.get('has_editor_input')
+    report(phase=phase, has_editor_input=has_input, idle=state['idle'])
+    require(isinstance(has_input, bool), '편집기 입력 상태를 확인할 수 없어 페인을 유지합니다.')
+    require(not has_input, '편집기에 미전송 입력이 있어 페인을 유지합니다.')
+
+
 def ready(term, argv):
     deadline = time.monotonic() + 35
     delay = 0.05
@@ -134,7 +141,8 @@ def ready(term, argv):
             except (FileNotFoundError, ConnectionRefusedError):
                 pass
             else:
-                if state['idle']:
+                if state['idle'] or state.get('has_editor_input'):
+                    check_editor(state, 'before_send')
                     return pid, state['session'], status
         time.sleep(delay)
         delay = min(delay * 1.6, 0.4)
@@ -190,12 +198,17 @@ def finish(term, pane, pid, session, request, argv, wait):
     ended = time.monotonic()
     state = snapshot(term, pid)
     require(state.get('request') == request and state['session'] == session and state.get('answer'),
-            '이번 요청의 최종 답변을 확인하지 못했습니다. hc read로 확인하세요.')
+            '이번 요청의 최종 답변을 확인하지 못했습니다. 페인을 유지합니다.')
     report(answer=state['answer'])
-    require(state['idle'] and not matching_pane(term, pane).get('sub_agents'), '입력 또는 서브 작업이 남아 있습니다.')
+    check_editor(state, 'before_close')
+    require(not matching_pane(term, pane).get('sub_agents'), '서브 작업이 남아 있습니다.')
+    require(state['idle'], '작업자가 유휴 상태가 아닙니다. 대기 메시지·승인·실행 중인 작업을 확인하세요.')
     current, status = identity(term, argv)
-    require(current == pid and status in ('done', 'idle') and snapshot(term, pid) == state,
-            '작업자나 입력 상태가 변경됐습니다.')
+    require(current == pid and status in ('done', 'idle'), '작업자 상태가 변경됐습니다.')
+    latest = snapshot(term, pid)
+    if latest != state:
+        check_editor(latest, 'before_close')
+        raise RuntimeError('종료 직전 작업자 상태가 변경되어 페인을 유지합니다.')
     call('herdr-app', 'do', 'pane.close', json.dumps({'pane': pane}))
     require(not any(t.get('pane') == pane for t in panes()), '페인 종료 확인 실패')
     report(closed=True, cleanup_ms=round((time.monotonic()-ended)*1000))

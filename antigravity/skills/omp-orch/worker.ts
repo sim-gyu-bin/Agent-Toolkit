@@ -16,10 +16,11 @@ export default function worker(pi) {
     server = createServer(socket => {
       socket.on('error', () => {});
       socket.setTimeout(2000, () => socket.destroy());
-      const idle = ctx.isIdle() && !ctx.hasPendingMessages() && !ctx.ui.getEditorText().trim()
+      const has_editor_input = ctx.ui.getEditorText().length > 0;
+      const idle = ctx.isIdle() && !ctx.hasPendingMessages() && !has_editor_input
         && !ctx.getPendingToolApprovals().length && !ctx.getPendingPlanReview()
         && ctx.getAsyncJobSnapshot()?.running.length === 0 && ctx.sessionManager.getSessionId() === session;
-      socket.end(JSON.stringify({ session, idle, request, answer }) + '\n');
+      socket.end(JSON.stringify({ session, idle, has_editor_input, request, answer }) + '\n');
     });
     server.on('error', e => ctx.ui.notify(`위임 소켓: ${e.message}`, 'warning'));
     server.listen(`${dir}/${terminal}-${process.pid}.sock`);
