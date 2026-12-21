@@ -50,7 +50,9 @@ macOS의 Herdr Desktop 0.1.21 기본 `sheet-side`와 OMP 19.4.11 TUI 기준입�
 
 - `codex.astra`는 `/codex` 기본값과 `/samja`에서 사용합니다. `/omp-orch`는 역할마다 `codex.astra` 또는 `codex.sol`을 선택합니다. `luna`는 참고용이며 자동 선택하지 않습니다.
 - `/claude`와 `/samja`의 Claude Code는 `claude.opus`에 `opus`를 두면 CLI가 버전을 선택합니다. `/claude sonnet`은 `claude.sonnet`을 사용합니다.
-- `/agy`와 `/samja`의 Antigravity는 `agy models`에 나오는 ID에서 강도 접미사를 뺀 값을 `agy`에 지정합니다. Antigravity의 Opus는 Claude Code 별칭과 별개입니다. 추론 강도는 각 스킬에서 정합니다.
+- `/agy`와 `/samja`의 Antigravity는 `agy models`에 나오는 ID에서 강도 접미사를 뺀 값을 `agy`에 지정합니다. 추론 강도는 각 스킬에서 정합니다.
+
+OMP에서 Claude 5.6을 쓰려면 로컬 프로필의 `modelRoles`에서 해당 역할의 모델을 `anthropic/claude-opus-5-6` 또는 `anthropic/claude-sonnet-5-6`으로 지정하고 기존 추론 강도 접미사는 유지하세요. OMP에 등록된 모델이 Antigravity에도 있는 것은 아닙니다. `agy models`에 원하는 버전과 강도가 표시될 때만 `agy.opus`와 `agy.sonnet`을 각각 변경하세요.
 
 ## Antigravity에서 OMP에 위임 (`/omp-orch`)
 
