@@ -4,6 +4,18 @@
 
 - [commit-message](skills/commit-message/SKILL.md): 제가 쓰는 한국어 커밋 메시지 형식입니다.
 - [herdr](skills/herdr/SKILL.md): Herdr 페인에서 OMP 작업자를 실행하고 관리하는 절차입니다.
+- [idea](skills/idea/SKILL.md): `/idea`로 개인 아이디어 목록을 보고 `/idea 저장`이나 “아이디어 회의 저장해 줘”로 논의를 정리합니다.
+
+## 아이디어 차고 `/idea`
+
+기본 대상은 `~/Desktop/project/Idea-Garage`에 클론한 별도 저장소입니다. 첫 저장 시 색인과 필요한 문서만 만듭니다. 커밋·푸시는 별도로 요청하세요. Agent-Toolkit 루트에서 스킬과 [명령](omp/commands/idea.md)을 연결한 뒤 OMP를 새로 여세요.
+
+```sh
+home="${PI_CODING_AGENT_DIR:-$HOME/.omp/agent}"
+mkdir -p "$home/skills" "$home/commands"
+test ! -e "$home/skills/idea" && test ! -L "$home/skills/idea" && ln -s "$(pwd -P)/skills/idea" "$home/skills/idea"
+test ! -e "$home/commands/idea.md" && test ! -L "$home/commands/idea.md" && ln -s "$(pwd -P)/omp/commands/idea.md" "$home/commands/idea.md"
+```
 
 ## Herdr Agents 패널에 OMP 서브 트리 표시
 
