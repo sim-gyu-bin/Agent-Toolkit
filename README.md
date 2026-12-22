@@ -66,6 +66,8 @@ Antigravity가 [실행기](antigravity/skills/omp-orch/orch.py)를 한 번 호�
 
 OMP 자동완성은 그대로 유지합니다. 화면에 보이는 제안이 아니라 편집기의 실제 입력 유무(`has_editor_input`)로 미전송 입력을 구분합니다. 입력 내용 자체는 전달하지 않습니다.
 
+페인이 닫혔다고 작업이 통과한 것은 아닙니다. Antigravity가 요청과 실제 결과를 직접 대조합니다. 단순 변경은 적용 위치와 값, 기능 수정은 호출부와 회귀 테스트, 인증·결제·데이터 변경은 권한과 실패 시 복구까지 확인합니다. 충분한 검사는 반복하지 않고, 근거가 있는 결함만 범위를 좁혀 다시 위임합니다. 확인하지 못한 항목은 완료와 구분해 보고합니다.
+
 Antigravity는 작업마다 메인·일반 서브·고위험 서브의 Sol/Astra 모델과 추론 강도를 따로 선택합니다. 예: “메인은 Astra high, 탐색은 Sol medium으로”. 단순 작업에는 서브를 만들지 않으며 전역 프로필도 바꾸지 않습니다. 결과를 확인하면 이번에 만든 페인만 닫고, 승인 대기 중이거나 페인의 주인이 불분명하면 유지합니다. `/omp-orch status`는 상태 확인, `/omp-orch off`는 이후 위임 중지입니다.
 
 macOS의 Herdr Desktop, `hc`, `herdr-app`, `jq`, `lsof`, Python 3, OMP 19.7.0 기준입니다. `zsh -fi`에서 `omp`에 `~/.omp/agent/config-omp-max.yml`, `-c`, 선택한 모델·강도와 역할 설정을 직접 전달합니다. `.zshrc`의 다른 별칭이나 초기화는 실행하지 않습니다. MCP·LSP 설정은 그대로 사용합니다. 저장소 루트에서 Antigravity CLI 전용 전역 스킬로 연결한 뒤 새 CLI에서 `/skills`로 확인하세요.
