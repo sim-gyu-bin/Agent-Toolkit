@@ -81,7 +81,9 @@ def reminder(event):
         if row[1] == pid:
             return {}
         db.execute('UPDATE modes SET notified=? WHERE id=?', (pid, key))
-    message = ('현재 대화의 /omp-orch 모드는 ON입니다. 일반 작업은 omp-orch 스킬을 읽고 OMP에 위임하세요. '
+    message = ('현재 대화의 /omp-orch 모드는 ON입니다. omp-orch 스킬을 읽고 매 요청마다 담당자를 판단하세요. '
+               '사용자가 직접 맡긴 단계는 Antigravity가 수행하고 ON은 유지하세요. '
+               'UI 시안은 Antigravity가 준비하고, 나머지 일반 작업만 OMP에 위임하세요. '
                '모드 변경·조회와 단순 대화에는 위임하지 마세요.' if row[0] else
                '현재 대화의 /omp-orch 모드는 OFF입니다. 사용자가 명시적으로 켜기 전에는 위임하지 마세요.')
     return {'injectSteps': [{'systemMessage': {'systemMessage': message}}]}
