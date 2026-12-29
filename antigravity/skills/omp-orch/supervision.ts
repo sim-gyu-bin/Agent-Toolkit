@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstatSync, realpathSync } from 'node:fs';
-import { dirname, basename, join, resolve, sep } from 'node:path';
+import { dirname, basename, join, resolve, sep, relative, isAbsolute } from 'node:path';
 import { promisify } from 'node:util';
 
 const run = promisify(execFile);
@@ -11,9 +11,9 @@ const advice = {
 };
 
 // 새 파일도 가장 가까운 기존 부모까지 실제 경로로 검사한다. 끊어진 링크는 허용하지 않는다.
-function canonical(path) {
+function canonical(path, cwd) {
   if (!path || path.includes('\0') || path.startsWith('~') || path.includes('://')) return null;
-  let parent = resolve(path);
+  let parent = resolve(cwd, path);
   const missing = [];
   try {
     while (!lstatSync(parent, { throwIfNoEntry: false })) {
@@ -28,6 +28,22 @@ function editPaths(input) {
   const patch = typeof input === 'string' ? input : input?.patch ?? input?.input;
   if (typeof patch !== 'string') return [input?.path];
   return Array.from(patch.matchAll(/^(?:@@:open |\*\*\* (?:Add File|Update File|Move to): )(.+)$/gm), m => m[1].trim());
+}
+
+// 서브의 작업 트리가 별도 디렉터리라면 허용 경로도 그 트리로 한정한다.
+export function workerPolicy(policy, agent, cwd) {
+  const writable = ['task', 'task-high', 'sonic'].includes(agent.name);
+  const assigned = writable && !policy.read_only ? policy.worker_allow?.[agent.id] : null;
+  const allow = [];
+  for (const root of assigned ?? []) {
+    if (!policy.allow.some(parent => root === parent || root.startsWith(parent + sep))) continue;
+    const suffix = relative(policy.project, root);
+    if (isAbsolute(suffix) || suffix === '..' || suffix.startsWith('..' + sep)) continue;
+    const local = resolve(cwd, suffix);
+    if (agent.name === 'sonic' && lstatSync(local, { throwIfNoEntry: false })?.isDirectory()) continue;
+    allow.push(local);
+  }
+  return { level: policy.level, cwd, allow, exact: agent.name === 'sonic', read_only: !allow.length };
 }
 
 export function risk(event, policy) {
@@ -46,8 +62,8 @@ export function risk(event, policy) {
   const paths = editPaths(input);
   if (!paths.length) return '수정 경로 미확인';
   for (const value of paths) {
-    const path = typeof value === 'string' && canonical(value);
-    if (!path || !policy.allow.some(root => path === root || path.startsWith(root + sep))) return '수정 허용 범위 이탈 또는 경로 미확인';
+    const path = typeof value === 'string' && canonical(value, policy.cwd ?? process.cwd());
+    if (!path || !policy.allow.some(root => path === root || (!policy.exact && path.startsWith(root + sep)))) return '수정 허용 범위 이탈 또는 경로 미확인';
   }
 }
 
@@ -61,22 +77,52 @@ async function decide(signal, count, dir) {
   return stdout.trim();
 }
 
-export function supervisor(pi, policy, dir) {
+// 검토 호출 예약은 await 전에 끝낸다. 모든 스레드가 같은 메인 큐에 요청한다.
+export function reviewBudget(level, dir, judge = decide) {
+  const limit = { fast: 0, standard: 2, strict: 3 }[level];
+  const stats = { reviews: 0, pending: 0, supervision_ms: 0 };
+  let tail = Promise.resolve();
+  function review(signal, count) {
+    if (stats.reviews >= limit) return Promise.resolve('LIMIT');
+    stats.reviews++;
+    stats.pending++;
+    const result = tail.then(async () => {
+      const start = performance.now();
+      try { return await judge(signal, count, dir); }
+      finally {
+        stats.supervision_ms += Math.round(performance.now() - start);
+        stats.pending--;
+      }
+    });
+    tail = result.then(() => {}, () => {});
+    return result;
+  }
+  return { stats, review };
+}
+
+export function supervisor(pi, policy, review, publish = () => {}) {
   const state = { phase: 'watching', interventions: 0, reason: '', reviews: 0 };
   const counts = new Map();
   const seen = new Set();
   const strict = policy.level === 'strict';
-  function hold(reason, ctx) {
+  async function hold(reason, ctx) {
     if (state.phase === 'held') return;
     state.phase = 'held';
     state.interventions++;
     state.reason = reason;
-    ctx.ui.notify(`감독 보류: ${reason}`, 'warning');
-    ctx.abort();
+    try {
+      if (ctx.hasUI) ctx.ui.notify(`감독 보류: ${reason}`, 'warning');
+      await publish(state);
+    } finally {
+      ctx.abort();
+    }
   }
-  function before(event, ctx) {
+  async function before(event, ctx) {
     const reason = risk(event, policy);
-    if (reason) hold(reason, ctx);
+    if (reason) {
+      try { await hold(reason, ctx); }
+      catch { return { block: true, reason }; }
+    }
     if (state.phase === 'held') return { block: true, reason: state.reason };
   }
   async function after(event, ctx) {
@@ -92,39 +138,39 @@ export function supervisor(pi, policy, dir) {
     const threshold = event.isError ? (strict ? 2 : 3) : (strict ? 3 : 5);
     if (count < threshold) return;
     if (seen.has(key)) {
-      if (count >= threshold * 2 && event.isError) hold('교정 후에도 동일 요청 반복 실패', ctx);
-      return;
-    }
-    if (state.reviews >= (strict ? 3 : 2)) {
-      if (event.isError) hold('검토 한도 이후 반복 실패', ctx);
+      if (count >= threshold * 2 && event.isError) return hold('교정 후에도 동일 요청 반복 실패', ctx);
       return;
     }
     seen.add(key);
-    state.reviews++;
     state.phase = 'reviewing';
-    ctx.ui.notify('반복 작업 감지: Neon 검토 중', 'info');
+    if (ctx.hasUI) ctx.ui.notify('반복 작업 감지: Neon 검토 중', 'info');
     let decision;
-    try { decision = await decide(signal, count, dir); }
-    catch { hold('Neon 검토 실패 또는 시간 초과', ctx); return; }
+    try { decision = await review(signal, count); }
+    catch { return hold('Neon 검토 실패 또는 시간 초과', ctx); }
     if (state.phase !== 'reviewing') return;
+    if (decision === 'LIMIT') {
+      if (event.isError) return hold('검토 한도 이후 반복 실패', ctx);
+      state.phase = 'watching';
+      await publish(state);
+      return;
+    }
+    state.reviews++;
     if (decision === 'STEER') {
-      if (ctx.isIdle() || ctx.hasPendingMessages() || ctx.ui.getEditorText() || ctx.getPendingToolApprovals().length || ctx.getPendingPlanReview()) {
-        hold('입력·승인 또는 작업 상태 변경으로 교정 중지', ctx);
-        return;
+      if (ctx.isIdle() || ctx.hasPendingMessages() || (ctx.hasUI && ctx.ui.getEditorText()) || ctx.getPendingToolApprovals().length || ctx.getPendingPlanReview()) {
+        return hold('입력·승인 또는 작업 상태 변경으로 교정 중지', ctx);
       }
       try {
         await pi.sendUserMessage(advice[signal], { deliverAs: 'steer', attribution: 'agent' });
       } catch {
-        hold('교정 지시 전달 실패', ctx);
-        return;
+        return hold('교정 지시 전달 실패', ctx);
       }
       state.interventions++;
       state.reason = advice[signal];
     } else if (decision !== 'CONTINUE') {
-      hold('Neon 검토 결과 확인 필요', ctx);
-      return;
+      return hold('Neon 검토 결과 확인 필요', ctx);
     }
     state.phase = 'watching';
+    await publish(state);
   }
   return { state, before, after };
 }

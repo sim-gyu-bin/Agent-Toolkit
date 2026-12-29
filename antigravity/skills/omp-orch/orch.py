@@ -5,14 +5,16 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from queue import Empty, SimpleQueue
 import re
 import secrets
 import shutil
 import socket
+import sqlite3
 import subprocess
 import sys
+from threading import Thread
 import time
-import sqlite3
 
 from mode import active_key, mode, remember_pane, require_on
 
@@ -20,6 +22,7 @@ HERE = Path(__file__).resolve().parent
 SHELL = ['/bin/zsh', '-fi', str(HERE / 'launch.zsh')]
 CWD = Path.cwd().resolve()
 PARENT = os.getenv('HC_TERMINAL_ID', '')
+READY_TIMEOUT = 35
 
 
 def require(condition, message):
@@ -43,9 +46,12 @@ def panes():
     return [t for s in api('herdr-app', 'ls')['spaces'] for tab in s['tabs'] for t in tab['terminals']]
 
 
-def parent_pane():
+def parent_pane(worker=None):
     require(PARENT and Path(os.getenv('HC_TERMINAL_SOCKET', '')).is_socket(), 'Herdr Desktop 내부에서 실행하세요.')
-    matches = [t for t in panes() if t['terminal'] == PARENT and t.get('pane')]
+    terminals = panes()
+    if worker:
+        matching_pane(*worker, terminals)
+    matches = [t for t in terminals if t['terminal'] == PARENT and t.get('pane')]
     require(len(matches) == 1, '호출 페인 식별 실패')
     state = api('hc', 'get', PARENT)
     require(state['foreground']['name'] == 'agy' and state['status']['app'] == 'antigravity'
@@ -109,20 +115,21 @@ def snapshot(term, pid):
             return json.loads(stream.readline())
 
 
-def identity(term, argv):
-    state = api('hc', 'get', term)
+def identity(state, argv, pid, *, starting=False, check_config=True):
     require(state['state'] == 'live' and state['argv'] == argv, '작업자 실행 인자가 변경됐습니다.')
     fg = state.get('foreground') or {}
     status = (state.get('status') or {}).get('state')
     require(status not in ('blocked', 'error'), '승인 대기 또는 오류입니다. 페인을 확인하세요.')
-    if fg.get('name') != 'omp':
-        return None, status
+    if starting and (fg.get('name') != 'omp' or status not in ('idle', 'done')):
+        return None
+    require(fg.get('name') == 'omp' and fg['pid'] == pid, '작업자 PID 변경')
     args = fg['argv'][1:]
     require(Path(fg['cwd']).resolve() == CWD and len(args) == 11
             and args[:8] == ['--config', argv[6], '-c', '--model', argv[7], '--thinking', argv[8], '--config']
-            and args[9:] == ['--extension', str(HERE / 'worker.ts')]
-            and Path(args[8]).read_text().strip() == argv[9], 'OMP 경로·모델·역할 설정 불일치')
-    return fg['pid'], status
+            and args[9:] == ['--extension', str(HERE / 'worker.ts')], 'OMP 경로·모델 불일치')
+    if check_config:
+        require(Path(args[8]).read_text().strip() == argv[9], 'OMP 역할 설정 불일치')
+    return status
 
 
 def check_editor(state, phase):
@@ -132,27 +139,48 @@ def check_editor(state, phase):
     require(not has_input, '편집기에 미전송 입력이 있어 페인을 유지합니다.')
 
 
-def ready(term, argv):
-    deadline = time.monotonic() + 35
-    delay = 0.05
-    while time.monotonic() < deadline:
-        pid, status = identity(term, argv)
-        if pid and status in ('idle', 'done'):
-            try:
-                state = snapshot(term, pid)
-            except (FileNotFoundError, ConnectionRefusedError):
-                pass
-            else:
-                if state['idle'] or state.get('has_editor_input'):
-                    check_editor(state, 'before_send')
-                    return pid, state['session'], status
-        time.sleep(delay)
-        delay = min(delay * 1.6, 0.4)
+def receive_ready(listener, events):
+    # pane.split의 응답보다 통지가 먼저 올 수 있어 수신 시각을 별도로 기록한다.
+    try:
+        client, _ = listener.accept()
+        with client:
+            client.settimeout(2)
+            with client.makefile('rb') as stream:
+                line = stream.readline(4096)
+        events.put((time.monotonic(), line))
+    except OSError as exc:
+        events.put(exc)
+
+
+def ready_event(events, term, request):
+    try:
+        event = events.get(timeout=READY_TIMEOUT)
+    except Empty:
+        raise RuntimeError('OMP 준비 통지를 받지 못했습니다. 전송하지 않았습니다.') from None
+    if isinstance(event, OSError):
+        raise RuntimeError(f'OMP 준비 통지 수신 실패: {event}') from event
+    received, line = event
+    require(line.endswith(b'\n'), 'OMP 준비 통지 형식 오류')
+    notice = json.loads(line)
+    require(isinstance(notice, dict) and notice.get('request') == request and notice.get('terminal') == term
+            and type(notice.get('pid')) is int and notice['pid'] > 0
+            and isinstance(notice.get('session'), str) and notice['session'], 'OMP 준비 통지 식별 실패')
+    return received, notice['pid'], notice['session']
+
+
+def ready(term, argv, pid):
+    # 확장 소켓이 열려도 hc의 전면 프로세스·상태 반영은 약간 늦을 수 있다.
+    for delay in (0, 0.05, 0.1, 0.2, 0.4, 0.8):
+        if delay:
+            time.sleep(delay)
+        status = identity(api('hc', 'get', term), argv, pid, starting=True)
+        if status:
+            return status
     raise RuntimeError('입력 준비를 확인하지 못했습니다. 전송하지 않았습니다.')
 
 
-def matching_pane(term, pane):
-    matches = [t for t in panes() if t.get('pane') == pane and t['terminal'] == term]
+def matching_pane(term, pane, terminals):
+    matches = [t for t in terminals if t.get('pane') == pane and t['terminal'] == term]
     require(len(matches) == 1, '페인 소유권 확인 실패')
     return matches[0]
 
@@ -165,31 +193,46 @@ def project_lock():
 
 
 def supervision_policy(args):
+    require(not (args.read_only and args.worker_allow), '읽기 전용 위임에는 작업자 수정 범위를 지정할 수 없습니다.')
     paths = [] if args.read_only else (args.allow or [CWD])
-    roots = []
-    for path in paths:
-        root = path.expanduser().resolve()
+    roots = [path.expanduser().resolve() for path in paths]
+    for root in roots:
         require(root != Path(root.anchor), '파일 시스템 루트 전체는 허용할 수 없습니다.')
-        require(root == CWD or root.is_relative_to(CWD), '수정 범위는 프로젝트 내부만 지정하세요.')
-        roots.append(str(root))
+        require(root.is_relative_to(CWD), '수정 범위는 프로젝트 내부만 지정하세요.')
+    workers = {}
+    for spec in args.worker_allow or ():
+        worker, _, path = spec.partition('=')
+        require(re.fullmatch(r'[A-Z][A-Za-z0-9]{0,31}', worker) and worker != 'Main' and path.strip(),
+                '--worker-allow는 ID=경로 형식입니다. ID는 Main을 제외한 32자 이내 영문 CamelCase로 지정하세요.')
+        target = Path(path).expanduser().resolve()
+        require(any(target == root or (target.is_relative_to(root) and not root.is_file()) for root in roots),
+                f'{worker} 작업자의 수정 범위가 위임 범위를 벗어납니다.')
+        assigned = workers.setdefault(worker, [])
+        if str(target) not in assigned:
+            assigned.append(str(target))
     checkpoint = args.checkpoint.strip() if args.checkpoint is not None else None
     require(checkpoint is None or (checkpoint and len(checkpoint) <= 160 and checkpoint.isprintable()),
             '확인할 단계명을 한 줄로 지정하세요.')
-    return dict(level=args.supervision or 'standard', read_only=args.read_only, allow=roots,
-                keep_pane=args.keep_pane, checkpoint=checkpoint)
+    return dict(level=args.supervision or 'standard', read_only=args.read_only, project=str(CWD),
+                allow=list(map(str, roots)), worker_allow=workers, keep_pane=args.keep_pane, checkpoint=checkpoint)
 
 
 def supervised_task(task, policy):
     scope = '읽기 전용' if policy['read_only'] else '수정 허용: ' + json.dumps(policy['allow'], ensure_ascii=False)
     stage = policy['checkpoint']
     if stage:
-        scope += f'\\n사용자 확인 단계: {stage}. 이 단계까지만 수행하고 이후 단계는 실행하지 마세요.'
-    return f'{scope}\\n모든 도구와 하위 작업에도 동일한 범위를 적용하세요. 승인 대행 금지.\\n{task}'
+        scope += f'\n사용자 확인 단계: {stage}. 이 단계까지만 수행하고 이후 단계는 실행하지 마세요.'
+    assignments = json.dumps(policy['worker_allow'], ensure_ascii=False)
+    return (f'{scope}\n모든 도구에 위 범위를 적용하세요. 승인 대행·서브의 재위임 금지.\n'
+            f'서브 작업자 ID별 수정 허용 경로(JSON): {assignments}\n'
+            '위임이 허용된 경우에만 task의 name을 배정된 작업자 ID와 대소문자까지 일치시키세요. '
+            'ID는 역할명이 아니며 중복 사용하지 마세요. scout·reviewer·security-reviewer와 미배정 서브는 읽기 전용입니다. '
+            'sonic은 배정된 개별 파일만, task·task-high는 배정된 파일과 디렉터리 안에서만 수정하세요.\n'
+            f'{task}')
 
 
-def start_worker(parent, key, request, argv, task, timeout):
+def start_worker(parent, key, request, argv, policy, task, timeout):
     start = time.monotonic()
-    argv.append(f'{PARENT}:{key}:{request}')
     with project_lock() as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -197,17 +240,32 @@ def start_worker(parent, key, request, argv, task, timeout):
             raise RuntimeError('같은 프로젝트에서 OMP 재개를 준비 중입니다.') from None
         check_sessions()
         require_on(key)
-        split = api('herdr-app', 'do', 'pane.split', json.dumps(dict(pane=parent, direction='down', argv=argv)))
-        pane, term = split['pane'], split['terminal']
-        require(pane and pane != parent and term and term != PARENT, '새 페인 식별 실패')
-        report(pane=pane, terminal=term, request=request)
-        remember_pane(key, pane)
-        pid, session, status = ready(term, argv)
-        matching_pane(term, pane)
-    require(parent_pane() == (parent, key), '준비 중 호출 대화가 변경되어 전송하지 않습니다.')
-    require_on(key)
-    sent = time.monotonic()
-    report(pid=pid, ready_ms=round((sent-start)*1000), resume=[term, pane, str(pid), session, request])
+        with socket.socket() as listener:
+            listener.bind(('127.0.0.1', 0))
+            listener.listen(1)
+            listener.settimeout(READY_TIMEOUT)
+            policy['ready_port'] = listener.getsockname()[1]
+            argv.extend([json.dumps(policy, ensure_ascii=False), f'{PARENT}:{key}:{request}'])
+            events = SimpleQueue()
+            Thread(target=receive_ready, args=(listener, events), daemon=True).start()
+            splitting = time.monotonic()
+            split = api('herdr-app', 'do', 'pane.split', json.dumps(dict(pane=parent, direction='down', argv=argv)))
+            created = time.monotonic()
+            pane, term = split['pane'], split['terminal']
+            require(pane and pane != parent and term and term != PARENT, '새 페인 식별 실패')
+            report(pane=pane, terminal=term, request=request,
+                   preflight_ms=round((splitting-start)*1000), split_ms=round((created-splitting)*1000))
+            remember_pane(key, pane)
+            received, pid, session = ready_event(events, term, request)
+        status = ready(term, argv, pid)
+        require(parent_pane((term, pane)) == (parent, key), '준비 중 호출 대화가 변경되어 전송하지 않습니다.')
+        require_on(key)
+        state = snapshot(term, pid)
+        require(state['session'] == session and state.get('request') is None, '준비 중 작업 요청 또는 세션 변경')
+        check_editor(state, 'before_send')
+        require(state['idle'], '작업자가 유휴 상태가 아닙니다. 전송하지 않았습니다.')
+    report(pid=pid, startup_ms=round((received-splitting)*1000), ready_ms=round((time.monotonic()-start)*1000),
+           resume=[term, pane, str(pid), session, request])
     command = ['hc', 'send', '--json', '--wait', '--timeout', str(timeout)]
     if status == 'idle':
         command.extend(['--if', 'idle'])
@@ -224,9 +282,13 @@ def finish(term, pane, pid, session, request, argv, wait):
     require(state['session'] == session and state.get('request') in (None, request), '작업 요청 또는 세션 불일치')
     supervision = state.get('supervision')
     if supervision:
-        report(supervision=supervision)
-        if supervision['phase'] == 'held':
-            report(closed=False, kept_reason=supervision['reason'])
+        report(supervision=supervision, first_response_ms=supervision.get('first_response_ms'),
+               supervision_ms=supervision.get('supervision_ms'))
+        if (supervision['phase'] == 'held' or supervision.get('pending')
+                or any(agent['phase'] == 'held' for agent in supervision.get('agents', ()))):
+            if state.get('request') == request and state.get('answer'):
+                report(answer=state['answer'])
+            report(closed=False, kept_reason=supervision.get('reason') or '미해결 보류 또는 감독 대기 중')
             return
     if not (wait['ended'] and wait['reason'] == 'status' and wait['status'] in ('done', 'idle')):
         report(closed=False, kept_reason='대기 중 또는 승인·상태 확인 필요')
@@ -234,7 +296,7 @@ def finish(term, pane, pid, session, request, argv, wait):
     if not supervision or supervision['phase'] != 'settled':
         report(closed=False, kept_reason='감독 또는 작업 완료 미확인')
         return
-    require(state.get('request') == request and state['session'] == session and state.get('answer'),
+    require(state.get('request') == request and state.get('answer'),
             '이번 요청의 최종 답변을 확인하지 못했습니다. 페인을 유지합니다.')
     report(answer=state['answer'])
     if policy['checkpoint']:
@@ -243,10 +305,10 @@ def finish(term, pane, pid, session, request, argv, wait):
         report(closed=False, kept_reason='사용자 요청으로 페인 유지')
         return
     check_editor(state, 'before_close')
-    require(not matching_pane(term, pane).get('sub_agents'), '서브 작업이 남아 있습니다.')
+    require(not matching_pane(term, pane, panes()).get('sub_agents'), '서브 작업이 남아 있습니다.')
     require(state['idle'], '작업자가 유휴 상태가 아닙니다. 대기 메시지·승인·실행 중인 작업을 확인하세요.')
-    current, status = identity(term, argv)
-    require(current == pid and status in ('done', 'idle'), '작업자 상태가 변경됐습니다.')
+    status = identity(api('hc', 'get', term), argv, pid, check_config=False)
+    require(status in ('done', 'idle'), '작업자 상태가 변경됐습니다.')
     latest = snapshot(term, pid)
     if latest != state:
         check_editor(latest, 'before_close')
@@ -276,7 +338,7 @@ def design_brief(paths):
 
 def run(args):
     require(args.timeout > 0, '대기 시간은 양수여야 합니다.')
-    require(not (args.mode or args.resume) or not any((args.supervision, args.allow, args.read_only,
+    require(not (args.mode or args.resume) or not any((args.supervision, args.allow, args.worker_allow, args.read_only,
             args.keep_pane, args.checkpoint is not None)), '대기 재개와 모드 명령에는 감독 옵션을 지정하지 마세요.')
     require(not args.design or not (args.mode or args.resume), '시안은 새 위임이나 --check에만 지정하세요.')
     if args.mode:
@@ -286,20 +348,21 @@ def run(args):
         return
     if args.resume:
         require(not args.roles and not args.check, '대기 재개에는 역할을 지정하지 마세요.')
-        _, key = parent_pane()
         term, pane, pid, session, request = args.resume
-        argv = api('hc', 'get', term)['argv']
+        _, key = parent_pane((term, pane))
+        worker = api('hc', 'get', term)
+        argv = worker['argv']
         require(len(argv) == 12 and argv[:3] == SHELL
                 and argv[-1] == f'{PARENT}:{key}:{request}', '이 대화가 시작한 작업이 아닙니다.')
-        matching_pane(term, pane)
-        require(identity(term, argv)[0] == int(pid), '작업자 PID 변경')
+        pid = int(pid)
+        identity(worker, argv, pid)
+        require(snapshot(term, pid)['session'] == session, '작업자 세션 변경')
         wait = api('hc', 'wait', '--json', '--timeout', str(args.timeout), term, timeout=args.timeout+10)
-        finish(term, pane, int(pid), session, request, argv, wait)
+        finish(term, pane, pid, session, request, argv, wait)
         return
     require(len(args.roles) == 3, '메인·일반·고위험 역할 세 개를 지정하세요.')
     argv = launch_args(args.roles)
     policy = supervision_policy(args)
-    argv.append(json.dumps(policy, ensure_ascii=False))
     if args.check:
         design_brief(args.design)
         report(model=argv[7], thinking=argv[8], policy=policy, **json.loads(argv[9]))
@@ -309,7 +372,7 @@ def run(args):
     task = sys.stdin.read().strip()
     require(task, '표준 입력으로 위임 내용을 전달하세요.')
     task = supervised_task(task + design_brief(args.design), policy)
-    start_worker(parent, key, secrets.token_hex(16), argv, task, args.timeout)
+    start_worker(parent, key, secrets.token_hex(16), argv, policy, task, args.timeout)
 
 
 if __name__ == '__main__':
@@ -322,6 +385,7 @@ if __name__ == '__main__':
     scope = parser.add_mutually_exclusive_group()
     scope.add_argument('--allow', action='append', type=Path, metavar='경로')
     scope.add_argument('--read-only', action='store_true')
+    parser.add_argument('--worker-allow', action='append', metavar='ID=경로')
     parser.add_argument('--keep-pane', action='store_true')
     parser.add_argument('--checkpoint', metavar='단계명')
     parser.add_argument('--mode', choices=('on', 'off', 'status'))
