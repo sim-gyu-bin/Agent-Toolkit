@@ -37,7 +37,9 @@ ON은 기본값이지 위임 강제가 아니다. 현재 사용자 발화의 의
 
 ## 작업별 실행 옵션
 
-Antigravity가 매번 OMP 메인, 일반 서브(`task`, `scout`, `sonic`), 고위험 서브(`task-high`, `reviewer`, `security-reviewer`)를 독립적으로 선택한다. 각 값은 `sol:medium`, `astra:high`처럼 모델(`sol` 또는 `astra`)과 추론 강도(`low`, `medium`, `high`, `xhigh`)를 지정한다. 사용자 명시값이 우선이다. 일반 작업은 메인·일반 서브 `sol:medium`, 고위험 서브 `astra:high`를 기준으로 하되 인증·데이터 변경·복합 디버깅은 메인도 `astra:high`를 우선한다.
+읽기 전용 탐색 담당 `scout`는 `models.json`의 `codex.luna`와 `high`로 고정한다. 일반 서브 설정을 따르지 않으며, 위임 본문에도 `scout`를 허용할 때는 Luna High로 명시한다.
+
+Antigravity가 매번 OMP 메인, 일반 서브(`task`, `sonic`), 고위험 서브(`task-high`, `reviewer`, `security-reviewer`)를 독립적으로 선택한다. 각 값은 `sol:medium`, `astra:high`처럼 모델(`sol` 또는 `astra`)과 추론 강도(`low`, `medium`, `high`, `xhigh`)를 지정한다. 사용자 명시값이 우선이다. 일반 작업은 메인·일반 서브 `sol:medium`, 고위험 서브 `astra:high`를 기준으로 하되 인증·데이터 변경·복합 디버깅은 메인도 `astra:high`를 우선한다.
 
 단순 작업은 서브 없이 처리한다. 독립적으로 나눌 필요가 있을 때만 허용하는 서브 이름·모델·범위·인원수를 위임 메시지에 명시한다. OMP는 실행 인자와 유효 역할 매핑을 먼저 확인하며, 지정 외 역할·모델 대체·서브의 재위임은 허용하지 않는다. 실행기는 이번 프로세스에만 적용되는 임시 오버레이를 사용한다. 사용자 설정 파일은 편집하지 않는다.
 

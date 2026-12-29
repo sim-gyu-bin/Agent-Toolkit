@@ -82,15 +82,17 @@ def check_sessions():
 
 def launch_args(specs):
     models = json.loads((HERE.parents[2] / 'models.json').read_text())['codex']
+    def resolve(alias, effort):
+        model = models[alias]
+        require(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*', model), '모델 ID 오류')
+        return f'openai-codex/{model}:{effort}'
+
     roles = []
     for spec in specs:
         require(re.fullmatch(r'(astra|sol):(low|medium|high|xhigh)', spec), '역할은 astra:high 또는 sol:medium 형태로 지정하세요.')
-        alias, effort = spec.split(':')
-        model = models[alias]
-        require(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*', model), '모델 ID 오류')
-        roles.append(f'openai-codex/{model}:{effort}')
+        roles.append(resolve(*spec.split(':')))
     main, general, review = roles
-    overrides = dict.fromkeys(('task', 'scout', 'sonic'), general)
+    overrides = {'task': general, 'sonic': general, 'scout': resolve('luna', 'high')}
     overrides.update(dict.fromkeys(('task-high', 'reviewer', 'security-reviewer'), review))
     overlay = Path.home() / '.omp/agent/config-omp-max.yml'
     omp = shutil.which('omp')

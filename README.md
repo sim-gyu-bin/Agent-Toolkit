@@ -48,7 +48,7 @@ macOS의 Herdr Desktop 0.1.21 기본 `sheet-side`와 OMP 19.4.11 TUI 기준입�
 
 저장소 루트의 [models.json](models.json)에서 모델 ID를 관리합니다. 저장소 전체를 유지하고 아래처럼 스킬 폴더를 심볼릭 링크로 연결하세요. 값을 바꾸면 다음 위임부터 적용됩니다. 실행 중인 세션과 OMP 자체 프로필은 변경하지 않습니다.
 
-- `codex.astra`는 `/codex` 기본값과 `/samja`에서 사용합니다. `/omp-orch`는 역할마다 `codex.astra` 또는 `codex.sol`을 선택합니다. `luna`는 참고용이며 자동 선택하지 않습니다.
+- `codex.astra`는 `/codex` 기본값과 `/samja`에서 사용합니다. `/omp-orch`는 읽기 전용 탐색(`scout`)에 `codex.luna` High를 고정하고 나머지 역할에는 `codex.astra` 또는 `codex.sol`을 선택합니다.
 - `/claude`와 `/samja`의 Claude Code는 `claude.opus`에 `opus`를 두면 CLI가 버전을 선택합니다. `/claude sonnet`은 `claude.sonnet`을 사용합니다.
 - `/agy`와 `/samja`의 Antigravity는 `agy models`에 나오는 ID에서 강도 접미사를 뺀 값을 `agy`에 지정합니다. 추론 강도는 각 스킬에서 정합니다.
 
@@ -72,7 +72,7 @@ OMP 자동완성은 그대로 유지합니다. 화면에 보이는 제안이 아
 
 페인이 닫혔다고 작업이 통과한 것은 아닙니다. Antigravity가 요청과 실제 결과를 직접 대조합니다. 단순 변경은 적용 위치와 값, 기능 수정은 호출부와 회귀 테스트, 인증·결제·데이터 변경은 권한과 실패 시 복구까지 확인합니다. 충분한 검사는 반복하지 않고, 근거가 있는 결함만 범위를 좁혀 다시 위임합니다. 확인하지 못한 항목은 완료와 구분해 보고합니다.
 
-Antigravity는 작업마다 메인·일반 서브·고위험 서브의 Sol/Astra 모델과 추론 강도를 따로 선택합니다. 예: “메인은 Astra high, 탐색은 Sol medium으로”. 단순 작업에는 서브를 만들지 않으며 전역 프로필도 바꾸지 않습니다. 결과를 확인하면 이번에 만든 페인만 닫고, 승인 대기 중이거나 페인의 주인이 불분명하면 유지합니다. `/omp-orch status`는 상태 확인, `/omp-orch off`는 이후 위임 중지입니다.
+Antigravity는 작업마다 메인·일반 서브(`task`, `sonic`)·고위험 서브의 Sol/Astra 모델과 추론 강도를 따로 선택합니다. 예: “메인은 Astra high, 일반 서브는 Sol medium으로”. 단순 작업에는 서브를 만들지 않으며 전역 프로필도 바꾸지 않습니다. 결과를 확인하면 이번에 만든 페인만 닫고, 승인 대기 중이거나 페인의 주인이 불분명하면 유지합니다. `/omp-orch status`는 상태 확인, `/omp-orch off`는 이후 위임 중지입니다.
 
 macOS의 Herdr Desktop, `hc`, `herdr-app`, `jq`, `lsof`, Python 3, OMP 19.7.0 기준입니다. `zsh -fi`에서 `omp`에 `~/.omp/agent/config-omp-max.yml`, `-c`, 선택한 모델·강도와 역할 설정을 직접 전달합니다. `.zshrc`의 다른 별칭이나 초기화는 실행하지 않습니다. MCP·LSP 설정은 그대로 사용합니다. 저장소 루트에서 Antigravity CLI 전용 전역 스킬로 연결한 뒤 새 CLI에서 `/skills`로 확인하세요.
 
