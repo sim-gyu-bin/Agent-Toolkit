@@ -164,6 +164,29 @@ def project_lock():
     return (directory / f'orch-{key}').open('a')
 
 
+def supervision_policy(args):
+    paths = [] if args.read_only else (args.allow or [CWD])
+    roots = []
+    for path in paths:
+        root = path.expanduser().resolve()
+        require(root != Path(root.anchor), '파일 시스템 루트 전체는 허용할 수 없습니다.')
+        require(root == CWD or root.is_relative_to(CWD), '수정 범위는 프로젝트 내부만 지정하세요.')
+        roots.append(str(root))
+    checkpoint = args.checkpoint.strip() if args.checkpoint is not None else None
+    require(checkpoint is None or (checkpoint and len(checkpoint) <= 160 and checkpoint.isprintable()),
+            '확인할 단계명을 한 줄로 지정하세요.')
+    return dict(level=args.supervision or 'standard', read_only=args.read_only, allow=roots,
+                keep_pane=args.keep_pane, checkpoint=checkpoint)
+
+
+def supervised_task(task, policy):
+    scope = '읽기 전용' if policy['read_only'] else '수정 허용: ' + json.dumps(policy['allow'], ensure_ascii=False)
+    stage = policy['checkpoint']
+    if stage:
+        scope += f'\\n사용자 확인 단계: {stage}. 이 단계까지만 수행하고 이후 단계는 실행하지 마세요.'
+    return f'{scope}\\n모든 도구와 하위 작업에도 동일한 범위를 적용하세요. 승인 대행 금지.\\n{task}'
+
+
 def start_worker(parent, key, request, argv, task, timeout):
     start = time.monotonic()
     argv.append(f'{PARENT}:{key}:{request}')
@@ -195,13 +218,30 @@ def start_worker(parent, key, request, argv, task, timeout):
 def finish(term, pane, pid, session, request, argv, wait):
     report(wait=wait)
     require(wait['terminal'] == term, '다른 터미널의 대기 응답입니다.')
-    if not (wait['ended'] and wait['reason'] == 'status' and wait['status'] in ('done', 'idle')):
-        return
     ended = time.monotonic()
+    policy = json.loads(argv[-2])
     state = snapshot(term, pid)
+    require(state['session'] == session and state.get('request') in (None, request), '작업 요청 또는 세션 불일치')
+    supervision = state.get('supervision')
+    if supervision:
+        report(supervision=supervision)
+        if supervision['phase'] == 'held':
+            report(closed=False, kept_reason=supervision['reason'])
+            return
+    if not (wait['ended'] and wait['reason'] == 'status' and wait['status'] in ('done', 'idle')):
+        report(closed=False, kept_reason='대기 중 또는 승인·상태 확인 필요')
+        return
+    if not supervision or supervision['phase'] != 'settled':
+        report(closed=False, kept_reason='감독 또는 작업 완료 미확인')
+        return
     require(state.get('request') == request and state['session'] == session and state.get('answer'),
             '이번 요청의 최종 답변을 확인하지 못했습니다. 페인을 유지합니다.')
     report(answer=state['answer'])
+    if policy['checkpoint']:
+        report(checkpoint=policy['checkpoint'])
+    if policy['keep_pane']:
+        report(closed=False, kept_reason='사용자 요청으로 페인 유지')
+        return
     check_editor(state, 'before_close')
     require(not matching_pane(term, pane).get('sub_agents'), '서브 작업이 남아 있습니다.')
     require(state['idle'], '작업자가 유휴 상태가 아닙니다. 대기 메시지·승인·실행 중인 작업을 확인하세요.')
@@ -236,6 +276,8 @@ def design_brief(paths):
 
 def run(args):
     require(args.timeout > 0, '대기 시간은 양수여야 합니다.')
+    require(not (args.mode or args.resume) or not any((args.supervision, args.allow, args.read_only,
+            args.keep_pane, args.checkpoint is not None)), '대기 재개와 모드 명령에는 감독 옵션을 지정하지 마세요.')
     require(not args.design or not (args.mode or args.resume), '시안은 새 위임이나 --check에만 지정하세요.')
     if args.mode:
         require(not args.roles and not args.check and not args.resume, '모드 명령은 단독으로 실행하세요.')
@@ -247,7 +289,7 @@ def run(args):
         _, key = parent_pane()
         term, pane, pid, session, request = args.resume
         argv = api('hc', 'get', term)['argv']
-        require(len(argv) == 11 and argv[:3] == SHELL
+        require(len(argv) == 12 and argv[:3] == SHELL
                 and argv[-1] == f'{PARENT}:{key}:{request}', '이 대화가 시작한 작업이 아닙니다.')
         matching_pane(term, pane)
         require(identity(term, argv)[0] == int(pid), '작업자 PID 변경')
@@ -256,15 +298,18 @@ def run(args):
         return
     require(len(args.roles) == 3, '메인·일반·고위험 역할 세 개를 지정하세요.')
     argv = launch_args(args.roles)
+    policy = supervision_policy(args)
+    argv.append(json.dumps(policy, ensure_ascii=False))
     if args.check:
         design_brief(args.design)
-        report(model=argv[7], thinking=argv[8], **json.loads(argv[9]))
+        report(model=argv[7], thinking=argv[8], policy=policy, **json.loads(argv[9]))
         return
     parent, key = parent_pane()
     require_on(key)
     task = sys.stdin.read().strip()
     require(task, '표준 입력으로 위임 내용을 전달하세요.')
-    start_worker(parent, key, secrets.token_hex(16), argv, task + design_brief(args.design), args.timeout)
+    task = supervised_task(task + design_brief(args.design), policy)
+    start_worker(parent, key, secrets.token_hex(16), argv, task, args.timeout)
 
 
 if __name__ == '__main__':
@@ -273,6 +318,12 @@ if __name__ == '__main__':
     parser.add_argument('--resume', nargs=5, metavar=('터미널', '페인', 'PID', '세션', '요청'))
     parser.add_argument('--check', action='store_true')
     parser.add_argument('--design', action='append', type=Path, metavar='이미지')
+    parser.add_argument('--supervision', choices=('standard', 'strict', 'fast'))
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument('--allow', action='append', type=Path, metavar='경로')
+    scope.add_argument('--read-only', action='store_true')
+    parser.add_argument('--keep-pane', action='store_true')
+    parser.add_argument('--checkpoint', metavar='단계명')
     parser.add_argument('--mode', choices=('on', 'off', 'status'))
     parser.add_argument('--timeout', type=int, default=180)
     try:
