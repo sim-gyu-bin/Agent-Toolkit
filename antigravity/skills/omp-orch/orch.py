@@ -23,6 +23,15 @@ SHELL = ['/bin/zsh', '-fi', str(HERE / 'launch.zsh')]
 CWD = Path.cwd().resolve()
 PARENT = os.getenv('HC_TERMINAL_ID', '')
 READY_TIMEOUT = 35
+SEND_BACKOFF = (0.1, 0.2, 0.4, 0.8)
+RECOVERY = {
+    'not_sent': '미전송입니다. 페인과 입력 상태를 확인하고 자동 재전송하지 마세요.',
+    'approval': '사용자가 직접 승인해 작업이 재개되면 같은 --resume으로 대기하세요.',
+    'timeout': '같은 --resume으로 대기만 이어가세요. 재전송하지 마세요.',
+    'error': 'hc get으로 전송 여부와 페인 상태를 확인하세요. 자동 재전송하지 마세요.',
+    'held': '보류 사유와 사용자 조치를 확인하세요. 승인 대행·재전송·강제 종료 금지.',
+    'waiting': '메시지와 작업 상태를 확인한 뒤 같은 --resume으로 대기하세요.',
+}
 
 
 def require(condition, message):
@@ -40,6 +49,14 @@ def api(*args, **kwargs):
 
 def report(**fields):
     print(json.dumps(fields, ensure_ascii=False), flush=True)
+
+
+def _recover(reason, **fields):
+    report(recovery=reason, recovery_action=RECOVERY[reason], **fields)
+
+
+class _ApprovalRequired(RuntimeError):
+    pass
 
 
 def panes():
@@ -119,7 +136,9 @@ def identity(state, argv, pid, *, starting=False, check_config=True):
     require(state['state'] == 'live' and state['argv'] == argv, '작업자 실행 인자가 변경됐습니다.')
     fg = state.get('foreground') or {}
     status = (state.get('status') or {}).get('state')
-    require(status not in ('blocked', 'error'), '승인 대기 또는 오류입니다. 페인을 확인하세요.')
+    if status == 'blocked':
+        raise _ApprovalRequired('승인 대기 중입니다. 페인을 확인하세요.')
+    require(status != 'error', '작업자 오류입니다. 페인을 확인하세요.')
     if starting and (fg.get('name') != 'omp' or status not in ('idle', 'done')):
         return None
     require(fg.get('name') == 'omp' and fg['pid'] == pid, '작업자 PID 변경')
@@ -173,9 +192,11 @@ def ready(term, argv, pid):
     for delay in (0, 0.05, 0.1, 0.2, 0.4, 0.8):
         if delay:
             time.sleep(delay)
-        status = identity(api('hc', 'get', term), argv, pid, starting=True)
-        if status:
-            return status
+        worker = api('hc', 'get', term)
+        if identity(worker, argv, pid, starting=True):
+            turn = worker['turn']
+            require(type(turn) is int and turn >= 0, '작업자 턴 확인 실패')
+            return turn
     raise RuntimeError('입력 준비를 확인하지 못했습니다. 전송하지 않았습니다.')
 
 
@@ -214,6 +235,7 @@ def supervision_policy(args):
     require(checkpoint is None or (checkpoint and len(checkpoint) <= 160 and checkpoint.isprintable()),
             '확인할 단계명을 한 줄로 지정하세요.')
     return dict(level=args.supervision or 'standard', read_only=args.read_only, project=str(CWD),
+                goal=args.goal or ('research' if args.read_only else 'implement'),
                 allow=list(map(str, roots)), worker_allow=workers, keep_pane=args.keep_pane, checkpoint=checkpoint)
 
 
@@ -229,6 +251,75 @@ def supervised_task(task, policy):
             'ID는 역할명이 아니며 중복 사용하지 마세요. scout·reviewer·security-reviewer와 미배정 서브는 읽기 전용입니다. '
             'sonic은 배정된 개별 파일만, task·task-high는 배정된 파일과 디렉터리 안에서만 수정하세요.\n'
             f'{task}')
+
+
+def _starting_without_input(result):
+    # 둘 이상의 출력이나 비정상 종료는 전송 여부를 확정할 수 없다.
+    if result.returncode <= 0 or (result.stderr.strip() and result.stdout.strip()):
+        return False
+    try:
+        data = json.loads(result.stderr.strip() or result.stdout)
+    except ValueError:
+        return False
+    if not isinstance(data, dict) or 'wait' in data or data.get('ok') is True:
+        return False
+    error = data.get('error')
+    return (isinstance(error, dict) and error.get('kind') == 'unavailable'
+            and isinstance(error.get('message'), str) and 'still starting' in error['message']
+            and isinstance(error.get('hint'), str) and 'nothing was typed' in error['hint'])
+
+
+def _send(parent, key, term, pane, pid, session, request, argv, task, timeout, turn, timing):
+    payload = f'[omp-orch:{request}]\n{task}'
+    retries = 0
+    send_time = 0
+    recovery = 'not_sent'
+    try:
+        for attempt in range(len(SEND_BACKOFF) + 1):
+            if attempt:
+                time.sleep(SEND_BACKOFF[attempt-1])
+            require(parent_pane((term, pane)) == (parent, key), '준비 중 호출 대화가 변경되어 전송하지 않습니다.')
+            worker = api('hc', 'get', term)
+            status = identity(worker, argv, pid)
+            require(status in ('idle', 'done') and type(worker['turn']) is int and worker['turn'] == turn,
+                    '작업자가 유휴 상태가 아니거나 턴이 변경됐습니다.')
+            require_on(key)
+            state = snapshot(term, pid)
+            require(state['session'] == session and state.get('request') is None, '준비 중 작업 요청 또는 세션 변경')
+            check_editor(state, 'before_send')
+            require(state['idle'] is True, '작업자가 유휴 상태가 아닙니다. 전송하지 않았습니다.')
+            if not attempt:
+                start, startup_ms, checking = timing
+                now = time.monotonic()
+                report(pid=pid, startup_ms=startup_ms, ready_ms=round((now-start)*1000),
+                       ready_check_ms=round((now-checking)*1000), resume=[term, pane, str(pid), session, request])
+            command = ['hc', 'send', '--json', '--wait', '--timeout', str(timeout)]
+            if status == 'idle':
+                command.extend(['--if', 'idle'])
+            retries = attempt
+            recovery = 'error'
+            sending = time.monotonic()
+            try:
+                result = subprocess.run([*command, term, payload], capture_output=True, text=True, timeout=timeout+75)
+            finally:
+                send_time += time.monotonic() - sending
+            if not result.returncode:
+                data = json.loads(result.stdout)
+                require(isinstance(data, dict) and 'error' not in data, '전송 응답 확인 실패')
+                wait = data.get('wait', data)
+                require(isinstance(wait, dict) and wait.get('terminal') == term, '대기 응답 확인 실패')
+                recovery = None
+                return wait
+            require(_starting_without_input(result), '전송 여부 미확인. 페인 상태를 확인하세요.')
+            recovery = 'not_sent'
+        raise RuntimeError('시작 화면에서 입력이 전달되지 않았습니다.')
+    except _ApprovalRequired:
+        recovery = 'approval'
+        raise
+    finally:
+        report(send_retries=retries, send_wait_ms=round(send_time*1000))
+        if recovery:
+            _recover(recovery)
 
 
 def start_worker(parent, key, request, argv, policy, task, timeout):
@@ -256,29 +347,42 @@ def start_worker(parent, key, request, argv, policy, task, timeout):
             report(pane=pane, terminal=term, request=request,
                    preflight_ms=round((splitting-start)*1000), split_ms=round((created-splitting)*1000))
             remember_pane(key, pane)
-            received, pid, session = ready_event(events, term, request)
-        status = ready(term, argv, pid)
-        require(parent_pane((term, pane)) == (parent, key), '준비 중 호출 대화가 변경되어 전송하지 않습니다.')
-        require_on(key)
-        state = snapshot(term, pid)
-        require(state['session'] == session and state.get('request') is None, '준비 중 작업 요청 또는 세션 변경')
-        check_editor(state, 'before_send')
-        require(state['idle'], '작업자가 유휴 상태가 아닙니다. 전송하지 않았습니다.')
-    report(pid=pid, startup_ms=round((received-splitting)*1000), ready_ms=round((time.monotonic()-start)*1000),
-           resume=[term, pane, str(pid), session, request])
-    command = ['hc', 'send', '--json', '--wait', '--timeout', str(timeout)]
-    if status == 'idle':
-        command.extend(['--if', 'idle'])
-    result = api(*command, term, f'[omp-orch:{request}]\n{task}', timeout=timeout+75)
-    finish(term, pane, pid, session, request, argv, result.get('wait', result))
+            try:
+                received, pid, session = ready_event(events, term, request)
+                checking = time.monotonic()
+                turn = ready(term, argv, pid)
+            except _ApprovalRequired:
+                _recover('approval', send_retries=0)
+                raise
+            except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError):
+                _recover('not_sent', send_retries=0)
+                raise
+    timing = start, round((received-splitting)*1000), checking
+    wait = _send(parent, key, term, pane, pid, session, request, argv, task, timeout, turn, timing)
+    finish(term, pane, pid, session, request, argv, wait)
 
 
 def finish(term, pane, pid, session, request, argv, wait):
+    try:
+        _finish(term, pane, pid, session, request, argv, wait)
+    except _ApprovalRequired:
+        _recover('approval')
+        raise
+    except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError):
+        _recover('error')
+        raise
+
+
+def _finish(term, pane, pid, session, request, argv, wait):
     report(wait=wait)
     require(wait['terminal'] == term, '다른 터미널의 대기 응답입니다.')
     ended = time.monotonic()
     policy = json.loads(argv[-2])
-    state = snapshot(term, pid)
+    reading = time.monotonic()
+    try:
+        state = snapshot(term, pid)
+    finally:
+        report(result_socket_ms=round((time.monotonic()-reading)*1000))
     require(state['session'] == session and state.get('request') in (None, request), '작업 요청 또는 세션 불일치')
     supervision = state.get('supervision')
     if supervision:
@@ -288,13 +392,24 @@ def finish(term, pane, pid, session, request, argv, wait):
                 or any(agent['phase'] == 'held' for agent in supervision.get('agents', ()))):
             if state.get('request') == request and state.get('answer'):
                 report(answer=state['answer'])
-            report(closed=False, kept_reason=supervision.get('reason') or '미해결 보류 또는 감독 대기 중')
+            _recover('held', closed=False, kept_reason=supervision.get('reason') or '미해결 보류 또는 감독 대기 중')
             return
     if not (wait['ended'] and wait['reason'] == 'status' and wait['status'] in ('done', 'idle')):
-        report(closed=False, kept_reason='대기 중 또는 승인·상태 확인 필요')
+        reason, status = wait.get('reason'), wait.get('status')
+        if status == 'blocked':
+            recovery = 'approval'
+        elif status == 'error':
+            recovery = 'error'
+        elif reason == 'timeout':
+            recovery = 'timeout'
+        elif reason == 'message':
+            recovery = 'waiting'
+        else:
+            recovery = 'error'
+        _recover(recovery, closed=False, kept_reason='대기 중 또는 승인·상태 확인 필요')
         return
     if not supervision or supervision['phase'] != 'settled':
-        report(closed=False, kept_reason='감독 또는 작업 완료 미확인')
+        _recover('error', closed=False, kept_reason='감독 또는 작업 완료 미확인')
         return
     require(state.get('request') == request and state.get('answer'),
             '이번 요청의 최종 답변을 확인하지 못했습니다. 페인을 유지합니다.')
@@ -338,7 +453,7 @@ def design_brief(paths):
 
 def run(args):
     require(args.timeout > 0, '대기 시간은 양수여야 합니다.')
-    require(not (args.mode or args.resume) or not any((args.supervision, args.allow, args.worker_allow, args.read_only,
+    require(not (args.mode or args.resume) or not any((args.goal, args.supervision, args.allow, args.worker_allow, args.read_only,
             args.keep_pane, args.checkpoint is not None)), '대기 재개와 모드 명령에는 감독 옵션을 지정하지 마세요.')
     require(not args.design or not (args.mode or args.resume), '시안은 새 위임이나 --check에만 지정하세요.')
     if args.mode:
@@ -355,9 +470,21 @@ def run(args):
         require(len(argv) == 12 and argv[:3] == SHELL
                 and argv[-1] == f'{PARENT}:{key}:{request}', '이 대화가 시작한 작업이 아닙니다.')
         pid = int(pid)
-        identity(worker, argv, pid)
-        require(snapshot(term, pid)['session'] == session, '작업자 세션 변경')
-        wait = api('hc', 'wait', '--json', '--timeout', str(args.timeout), term, timeout=args.timeout+10)
+        try:
+            identity(worker, argv, pid)
+            state = snapshot(term, pid)
+            require(state['session'] == session and state.get('request') in (None, request), '작업자 세션 또는 요청 변경')
+            waiting = time.monotonic()
+            try:
+                wait = api('hc', 'wait', '--json', '--timeout', str(args.timeout), term, timeout=args.timeout+10)
+            finally:
+                report(send_retries=0, resume_wait_ms=round((time.monotonic()-waiting)*1000))
+        except _ApprovalRequired:
+            _recover('approval')
+            raise
+        except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError):
+            _recover('error')
+            raise
         finish(term, pane, pid, session, request, argv, wait)
         return
     require(len(args.roles) == 3, '메인·일반·고위험 역할 세 개를 지정하세요.')
@@ -382,6 +509,7 @@ if __name__ == '__main__':
     parser.add_argument('--check', action='store_true')
     parser.add_argument('--design', action='append', type=Path, metavar='이미지')
     parser.add_argument('--supervision', choices=('standard', 'strict', 'fast'))
+    parser.add_argument('--goal', choices=('research', 'debug', 'implement', 'verify', 'review', 'design'))
     scope = parser.add_mutually_exclusive_group()
     scope.add_argument('--allow', action='append', type=Path, metavar='경로')
     scope.add_argument('--read-only', action='store_true')

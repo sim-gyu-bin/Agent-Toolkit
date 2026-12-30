@@ -12,6 +12,7 @@ export default function worker(pi) {
   const dir = `/tmp/omp-orch-${process.getuid()}`;
   const channel = `${dir}/review-${expected}.sock`;
   let server, hub, child, monitor, request, answer, started, firstResponse = null;
+  let firstTool = null, elapsed = null;
 
   pi.on('session_start', (_, ctx) => {
     if (ctx.mode !== 'tui' || ctx.agent.kind !== 'main' || server) return;
@@ -27,7 +28,8 @@ export default function worker(pi) {
       const idle = ctx.isIdle() && !ctx.hasPendingMessages() && !has_editor_input
         && !ctx.getPendingToolApprovals().length && !ctx.getPendingPlanReview()
         && ctx.getAsyncJobSnapshot()?.running.length === 0 && ctx.sessionManager.getSessionId() === session;
-      const supervision = monitor && hub.summary(monitor.state, firstResponse);
+      const supervision = monitor && { ...hub.summary(monitor.state, firstResponse),
+        first_tool_ms: firstTool, task_ms: elapsed };
       socket.end(JSON.stringify({ session, idle, has_editor_input, request, answer, supervision }) + '\n');
     });
     const warn = e => ctx.ui.notify(`위임 소켓: ${e.message}`, 'warning');
@@ -63,6 +65,7 @@ export default function worker(pi) {
     answer = undefined;
     started = performance.now();
     firstResponse = null;
+    firstTool = elapsed = null;
     monitor = request === expected ? supervisor(pi, policy, hub.review) : undefined;
   });
   pi.on('message_update', (event, ctx) => {
@@ -72,6 +75,9 @@ export default function worker(pi) {
     }
   });
   pi.on('tool_call', async (e, ctx) => {
+    if (server && monitor && firstTool === null && ctx.agent.kind === 'main') {
+      firstTool = Math.round(performance.now() - started);
+    }
     if (ctx.agent.kind === 'sub' && !server) {
       try { await (child ??= bindChild(ctx)); }
       catch {
@@ -91,6 +97,7 @@ export default function worker(pi) {
     const last = e.messages.at(-1);
     if (last?.role === 'assistant' && last.stopReason === 'stop') {
       answer = last.content.filter(c => c.type === 'text').map(c => c.text).join('\n').trim();
+      elapsed = Math.round(performance.now() - started);
       monitor.state.phase = 'settled';
     }
   });
