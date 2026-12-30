@@ -1,6 +1,7 @@
 """OMP가 요청한 삼자대질만 실행하고, 토론 개시와 최종 판정은 OMP에 맡긴다."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import functools
 import hashlib
 import json
 import os
@@ -11,6 +12,7 @@ import subprocess
 import sys
 import time
 
+import hooks
 from launch import CACHE, NAMES, PARENT, WorkerSession, action, emit, get, hc, launch, ms, panes, preflight, require
 
 APPS = {'agy': ('antigravity', 'agy'), 'claude': ('claude', 'claude-code'), 'codex': ('codex',)}
@@ -41,8 +43,9 @@ def owner():
     return digest([os.environ['PI_SESSION_ID'], PARENT, parent['foreground']['pid'], os.getcwd()])
 
 
-def ready(name, pane, term, argv, start):
+def ready(name, pane, term, argv, start, *, run):
     delay = 0.06
+    stable = None
     while ms(start) < 45000:
         info = get(term)
         status = info.get('status') or {}
@@ -51,7 +54,15 @@ def ready(name, pane, term, argv, start):
         fg = info.get('foreground') or {}
         if status.get('state') == 'idle' and status.get('app') in APPS[name] and fg.get('cwd'):
             require(Path(fg['cwd']).resolve() == Path.cwd() and fg['pid'] == info['pid'], f'{name}: 경로 또는 실행 PID 불일치')
-            return dict(pane=pane, term=term, pid=fg['pid'], argv=digest(argv), turn=info['turn'], ready_ms=ms(start))
+            key = (info['turn'], info['screen'])
+            if not stable or stable[0] != key:
+                stable = (key, time.monotonic())
+            if name != 'codex' or ms(stable[1]) >= 800:
+                if name == 'codex':
+                    require(not hooks.rpc(run, op='status')['active'], 'Codex가 이미 작업 중입니다.')
+                return dict(pane=pane, term=term, pid=fg['pid'], argv=digest(argv), turn=info['turn'], ready_ms=ms(start))
+        else:
+            stable = None
         time.sleep(delay)
         delay = min(0.4, delay * 1.6)
     raise RuntimeError(f'{name}: 입력 준비 시간 초과. 전송 없이 페인을 유지합니다.')
@@ -85,35 +96,58 @@ def question(body, token, discussion):
 
 
 def extract(text, token):
-    start, end = 'BEGIN' + token, 'END' + token
-    left, marker, _ = text.rpartition(end)
-    _, header, answer = left.rpartition(start)
-    if marker and header and answer.startswith(('\n', '\r', ' \n')) and answer.strip():
+    left, end, _ = text.rpartition('END' + token)
+    _, start, answer = left.rpartition('BEGIN' + token)
+    if end and start and answer.startswith(('\n', '\r', ' \n')):
         return answer.strip()
     return ''
 
 
-def collect(name, worker, body, timeout):
+def _submit(name, worker, text, timeout):
     term = worker['term']
-    pending = worker['pending']
-    info = inspect(name, worker, pending=body is None)
-    if body is not None:
-        args = ['send', '--wait', '--timeout', str(timeout)]
+    start = time.monotonic()
+    while True:
+        info = inspect(name, worker)
+        args = ['hc', 'send', '--json', '--wait', '--timeout', str(timeout)]
         if info['status']['state'] == 'idle':
             args += ['--if', 'idle']
-        result = hc(*args, term, question(body, pending['token'], pending['discussion']), timeout=timeout + 75)
-        wait = result.get('wait', result)
+        result = subprocess.run([*args, term, text], capture_output=True, text=True, timeout=timeout + 75)
+        if not result.returncode:
+            data = json.loads(result.stdout)
+            return data.get('wait', data)
+        # hc가 입력을 전혀 하지 않았다고 명시한 시작 단계만 재시도한다.
+        error = json.loads(result.stderr or result.stdout)['error']
+        retry = (error.get('kind') == 'unavailable' and 'still starting' in error.get('message', '')
+                 and 'nothing was typed' in error.get('hint', ''))
+        require(retry and ms(start) < 15000, f'{name}: 전송 실패. 재전송 없이 상태를 확인하세요.')
+        emit(worker=name, progress='시작 화면 안정화 대기 · 미입력 확인')
+        time.sleep(0.5)
+
+
+def collect(name, worker, body, timeout, answers, run):
+    term = worker['term']
+    pending = worker['pending']
+    token = pending['token']
+    emit(worker=name, progress='회수 대기', token=token)
+    if body is not None:
+        wait = _submit(name, worker, question(body, token, pending['discussion']), timeout)
     else:
+        inspect(name, worker, pending=True)
         wait = hc('wait', '--timeout', str(timeout), term, timeout=timeout + 10)
     if not (wait['terminal'] == term and wait['ended'] and wait['reason'] == 'status'
             and wait.get('status') in IDLE and wait['turn'] > worker['turn']):
         return {'reason': wait['reason'], 'status': wait.get('status')}
     info = inspect(name, worker, pending=True)
     require(info['turn'] == wait['turn'] and info['status']['state'] in IDLE, f'{name}: 회수 중 턴 변경')
-    answer = extract(info['status'].get('msg') or '', pending['token'])
+    if name == 'codex':
+        try:
+            answers[name] = hooks.rpc(run, op='answer', token=token).get('answer')
+        except (RuntimeError, ValueError, OSError, subprocess.SubprocessError):
+            emit(worker=name, warning='RPC 답변 미확인. 같은 요청의 응답 표시만 확인합니다.')
+    answer = extract(answers.get(name) or info['status'].get('msg') or '', token)
     if not answer:
         screen = hc('read', '--lines', '120', term)
-        answer = extract(screen['text'], pending['token'])
+        answer = extract(screen['text'], token)
     require(answer, f'{name}: 이번 답변의 시작·끝 표시가 없습니다. hc read로 직접 확인하세요.')
     return dict(answer=answer, turn=wait['turn'], response_ms=ms(pending['start']))
 
@@ -146,7 +180,8 @@ def exchange(state, questions, timeout, discussion=False):
             for name in names:
                 workers[name]['pending'] = dict(token=secrets.token_hex(4), start=start, discussion=discussion)
             save(state)
-        futures = {pool.submit(collect, name, workers[name], questions[name] if questions else None, timeout): name
+    with hooks.listen(state, emit) as answers, ThreadPoolExecutor(max_workers=3) as pool:
+        futures = {pool.submit(collect, name, workers[name], questions[name] if questions else None, timeout, answers, state['run']): name
                    for name in names}
         for future in as_completed(futures):
             name = futures[future]
@@ -191,12 +226,15 @@ def close(state):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
-    for cmd in ('start', 'discuss', 'wait', 'close', 'check'):
+    for cmd in ('start', 'discuss', 'wait', 'close', 'check', 'status', 'steer'):
         p = sub.add_parser(cmd)
         if cmd in ('start', 'check'):
             p.add_argument('--refresh', action='store_true')
         else:
             p.add_argument('run')
+        if cmd == 'steer':
+            p.add_argument('worker', choices=NAMES)
+            p.add_argument('token')
         if cmd == 'discuss':
             p.add_argument('worker', nargs='?', choices=NAMES, help='생략하면 stdin에 작업자별 질문 JSON 객체 입력')
         if cmd in ('start', 'discuss', 'wait'):
@@ -218,17 +256,51 @@ def main():
             questions = json.loads(body, object_pairs_hook=_questions)
             require(isinstance(questions, dict) and questions, '작업자별 질문을 JSON 객체로 지정하세요.')
     session = WorkerSession()
+    # 진행 중인 exchange가 세션 잠금을 소유한다. 감독 경로는 복구 상태를 기록하지 않는다.
+    if args.command in ('status', 'steer'):
+        state = load(args.run)
+        check_panes(state)
+        if args.command == 'status':
+            for name, worker in state['workers'].items():
+                info = inspect(name, worker, pending=True)
+                token = worker.get('pending', {}).get('token')
+                details = {}
+                if token:
+                    if name == 'codex':
+                        details = hooks.rpc(args.run, op='status')
+                    elif hooks.endpoint(args.run, 'hooks').is_socket():
+                        details = hooks.send(args.run, op='status', worker=name, token=token)
+                emit(worker=name, token=token, status=info['status']['state'], **details)
+        else:
+            worker = state['workers'][args.worker]
+            require(worker.get('pending', {}).get('token') == args.token, '진행 중인 요청 ID가 아닙니다.')
+            text = sys.stdin.read().strip()
+            require(text, '추가 지시가 비어 있습니다.')
+            info = inspect(args.worker, worker, pending=True)
+            require(info['status']['state'] == 'working', '작업 중에만 개입할 수 있습니다.')
+            msg = dict(op='steer', token=args.token, text=question(text, args.token, True))
+            if args.worker == 'codex':
+                status = hooks.rpc(args.run, op='status', token=args.token)
+                require(status['active'], 'Codex 활성 턴이 없습니다.')
+                result = hooks.rpc(args.run, **msg, thread=status['thread'], turn=status['turn'])
+            else:
+                result = hooks.send(args.run, worker=args.worker, **msg)
+            require(result.get('accepted'), '전달하지 않았습니다. 후속 질문이 필요합니다.')
+            emit(worker=args.worker, delivery='활성 턴 수락' if args.worker == 'codex' else '다음 훅에 예약')
+        return
     with session.lock():
         if args.command in ('start', 'check'):
             start = time.monotonic()
             caller = owner()
             source, cmds, cache = preflight(args.refresh, session)
+            hooks.check_runtime()
             emit(preflight_ms=ms(start), model_cache=cache, commands=cmds)
             if args.command == 'check':
                 return
             run = secrets.token_hex(12)
             emit(run=run)
-            workers, layout = launch(source, cmds, session, ready)
+            require(source == session.pane, '호출 페인이 변경되었습니다.')
+            workers, layout = launch(source, hooks.commands(run, cmds), session, functools.partial(ready, run=run))
             emit(layout_ms=layout, ready_ms={n: w['ready_ms'] for n, w in workers.items()})
             state = dict(run=run, owner=caller, start=start, workers=workers, debate_ms=0)
             exchange(state, questions, args.timeout)

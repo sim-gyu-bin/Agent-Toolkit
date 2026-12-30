@@ -224,6 +224,12 @@ OMP도 자신의 가설과 세 모델이 공유한 전제를 의심합니다. �
 
 [삼자 실행기](skills/samja/samja.py)는 `start` 한 번으로 세 초안을 병렬 요청하고 답이 도착하는 순서대로 출력합니다. `discuss RUN`은 작업자별 질문을 JSON 객체로 받아 기존 페인에 병렬 전달합니다. 한 명에게만 물을 때는 `discuss RUN claude`처럼 본문만 전달할 수도 있습니다. `wait RUN`은 재전송 없이 미회수 답변만 기다립니다. [진행 지침과 예시](skills/samja/SKILL.md)를 참고하세요.
 
+하단은 **각 CLI의 원래 대화형 화면**입니다. Claude는 실행별 훅, Antigravity는 [삼자대질 훅](skills/samja/hooks.py), Codex는 해당 페인 전용 App Server를 사용합니다. Python 3.10 이상과 `uv`가 필요합니다. 첫 사용 시 `uv`가 격리 환경에 `websockets==15.0.1`을 준비합니다. 공개 TCP 포트는 열지 않습니다. Codex는 화면 안정화와 서버 연결을 확인한 뒤 전송합니다. Herdr가 시작 중이라 **아무것도 입력하지 않았다고 명시한 경우**에만 제한적으로 다시 시도합니다.
+
+Antigravity는 `python3 -B skills/samja/hooks.py config`로 출력한 `samja` 항목만 `~/.gemini/config/hooks.json`의 최상위에 추가하세요. 기존 설정을 덮어쓰지 마세요. 미등록 시 Neon의 훅 감독은 사용할 수 없습니다. 일반 대화에서는 훅이 대화 데이터를 전달하지 않습니다.
+
+진행 중 `status RUN`으로 상태를 보고 `steer RUN 작업자 TOKEN`에 정정 지시를 표준 입력으로 전달할 수 있습니다. Codex는 같은 요청의 활성 턴을 대조한 뒤 즉시 전달하고, Neon·Claude는 다음 지원 훅에 예약합니다. 예약은 반영 확정이 아닙니다. 전달되지 않았다면 완료 후 `discuss`로 질문합니다.
+
 검증이 끝나면 `close RUN`이 세 페인을 역순으로 정리합니다. 질문에 `결론 내고 페인 남겨줘`를 붙이면 유지합니다. 미회수 답변·승인 대기·작업자 변경이 있으면 닫지 않습니다.
 
 `preflight_ms`는 사전 검사, `layout_ms`는 배치, `ready_ms`는 각 페인의 준비, `response_ms`는 각 요청의 전송부터 회수, `debate_ms`는 후속 질문 묶음별 마지막 답변 회수까지의 경과 시간 합계, `cleanup_ms`는 정리, `total_ms`는 OMP 판단과 대기를 포함한 총 경과 시간입니다. 병렬 구간은 겹치므로 더하지 않습니다. Antigravity 모델 확인 결과는 5분간 재사용합니다. 계정 변경 직후에는 `python3 -B skills/samja/samja.py check --refresh`로 페인을 열지 않고 다시 확인하세요. 실행기는 `~/Library/Caches/Agent-Toolkit/samja`에 확인 시각과 복구용 실행 정보만 보관하며 질문·답변·화면은 저장하지 않습니다.

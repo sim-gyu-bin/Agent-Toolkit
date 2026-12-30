@@ -16,8 +16,33 @@ class WorkerSession:
         self.session = os.getenv('PI_SESSION_ID')
         if not self.terminal or not self.session:
             raise SystemExit('현재 Herdr 터미널과 OMP 세션을 확인할 수 없습니다.')
+        self._check_desktop()
         self.key = hashlib.sha256(self.session.encode()).hexdigest()
         self.tag = 'omp-session:' + self.key
+
+    def _check_desktop(self):
+        endpoint = Path(os.getenv('HC_TERMINAL_SOCKET', ''))
+        if (not endpoint.is_socket() or endpoint.stat().st_uid != os.getuid()
+                or endpoint.parent.stat().st_uid != os.getuid() or endpoint.parent.stat().st_mode & 0o077):
+            raise SystemExit('현재 사용자 전용 Herdr Core 소켓이 아닙니다.')
+        info = json.loads(subprocess.check_output(['hc', 'get', self.terminal, '--json'], timeout=10))
+        fg = info.get('foreground') or {}
+        if (info.get('address') != self.terminal or info.get('state') != 'live'
+                or (info.get('status') or {}).get('app') != 'omp' or fg.get('name') != 'omp'
+                or not fg.get('pid')):
+            raise SystemExit('현재 터미널의 OMP 전면 프로세스를 확인할 수 없습니다.')
+        # 셸을 거쳐 실행해도 실제 호출 계보에 있는 OMP만 허용한다.
+        pid = os.getppid()
+        while pid > 1 and pid != fg['pid']:
+            pid = int(subprocess.check_output(['ps', '-p', str(pid), '-o', 'ppid='], timeout=3))
+        if pid <= 1:
+            raise SystemExit('호출 프로세스와 Herdr Desktop의 OMP가 다릅니다.')
+        window = json.loads(subprocess.check_output(['herdr-app', 'ls'], timeout=10))
+        panes = [t.get('pane') for space in window['spaces'] for tab in space['tabs']
+                 for t in tab['terminals'] if t.get('terminal') == self.terminal]
+        if len(panes) != 1 or not panes[0]:
+            raise SystemExit('현재 터미널과 연결된 Desktop 페인을 하나로 식별할 수 없습니다.')
+        self.pane = panes[0]
 
     @contextmanager
     def lock(self):
@@ -77,6 +102,8 @@ class WorkerSession:
             raise SystemExit('현재 OMP 세션의 작업자 한도를 초과합니다.')
 
     def split(self, pane, kind, command):
+        if pane != self.pane:
+            raise SystemExit('호출 페인이 변경되었습니다.')
         argv = self.argv(kind, command)
         with self.lock():
             self.check(1)
