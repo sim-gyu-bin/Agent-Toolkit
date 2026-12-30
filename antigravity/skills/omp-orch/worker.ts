@@ -22,7 +22,7 @@ export default function worker(pi) {
     hub = coordinator(policy, dir);
     server = createServer(socket => {
       socket.on('error', () => socket.destroy());
-      socket.setTimeout(2000, () => socket.destroy());
+      socket.setTimeout(10000, () => socket.destroy());
       const has_editor_input = ctx.ui.getEditorText().length > 0;
       const idle = ctx.isIdle() && !ctx.hasPendingMessages() && !has_editor_input
         && !ctx.getPendingToolApprovals().length && !ctx.getPendingPlanReview()

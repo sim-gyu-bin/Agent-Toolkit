@@ -109,7 +109,7 @@ def launch_args(specs):
 
 def snapshot(term, pid):
     with socket.socket(socket.AF_UNIX) as sock:
-        sock.settimeout(2)
+        sock.settimeout(10)
         sock.connect(f'/tmp/omp-orch-{os.getuid()}/{term}-{pid}.sock')
         with sock.makefile('rb') as stream:
             return json.loads(stream.readline())
