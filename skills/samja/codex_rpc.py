@@ -13,7 +13,7 @@ class RpcError(Exception):
 
 
 def _rpc(ws, method, **params):
-    # 연결당 각 메서드를 한 번만 호출한다. 알림과 서버 측 요청은 TUI에 맡긴다.
+    # 요청은 한 번에 하나만 보낸다. 알림과 서버 측 요청은 TUI에 맡긴다.
     ws.send(json.dumps({'id': method, 'method': method, 'params': params}))
     deadline = monotonic() + 10
     while True:
@@ -28,17 +28,31 @@ def _rpc(ws, method, **params):
         return message['result']
 
 
+def _read_thread(ws, thread_id, turns):
+    thread = _rpc(ws, 'thread/read', threadId=thread_id, includeTurns=turns)['thread']
+    if thread['id'] != thread_id:
+        raise RpcError('조회한 Codex 대화 ID가 일치하지 않습니다.')
+    return thread
+
+
 def _status(ws, token, final=False):
     loaded = _rpc(ws, 'thread/loaded/list')
-    ids = loaded['data']
-    if len(ids) > 1 or loaded.get('nextCursor') is not None:
+    if loaded.get('nextCursor') is not None:
         raise RpcError('Codex 대화를 하나로 특정할 수 없습니다.')
-    if not ids:
+    # TUI가 함께 여는 임시 스레드는 includeTurns를 지원하지 않는다.
+    target = None
+    for thread_id in loaded['data']:
+        if _read_thread(ws, thread_id, False).get('ephemeral') is True:
+            continue
+        if target is not None:
+            raise RpcError('Codex 대화를 하나로 특정할 수 없습니다.')
+        target = thread_id
+    if target is None:
+        if token or final:
+            raise RpcError('요청을 확인할 Codex 대화가 없습니다.')
         return {'active': False, 'thread': None, 'turn': None, 'phase': ''}
 
-    thread = _rpc(ws, 'thread/read', threadId=ids[0], includeTurns=True)['thread']
-    if thread['id'] != ids[0]:
-        raise RpcError('조회한 Codex 대화 ID가 일치하지 않습니다.')
+    thread = _read_thread(ws, target, True)
     turns = thread['turns']
     current = turns[-1] if turns else None
     if any(turn is not current and turn['status'] == 'inProgress' for turn in turns):
